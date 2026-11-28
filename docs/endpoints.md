@@ -2157,12 +2157,12 @@ higher values are clamped.
 
 For an eligible single-coin result, `result` includes `single_coin_max_slots`, based on the maximum historical overlap of closed signals, capped at 20. Send `single_coin_slots: true` and `divide` to replay those saved signals with that many concurrent positions in the same coin. Each entry uses available cash divided by the number of free slots. Values above the reported maximum are rejected. The replay is read-only and uses no credits; incomplete or unavailable raw history returns an error. Open, unclosed signals are not counted in the overlap maximum.
 
-`portfolio_selection: true` with a non-empty `selected_coins` array replays complete saved raw signals for those original job coins. `allow_same_coin` enables concurrent positions in one coin; `max_portfolio_slots` reports the current maximum, capped at 20. In compound sizing, each entry uses free balance divided by free slots. This preview does not change the saved job or its marketplace result and consumes no credits. Missing or incomplete raw signal history returns HTTP `409`.
+`portfolio_selection: true` with a non-empty `selected_coins` array replays complete saved raw signals for those original job coins. `allow_same_coin` enables concurrent positions in one coin. `max_portfolio_slots` is the peak number of replayable positions open at once for the selected coins and same-coin setting, capped at 20. This count is independent of the starting balance and sizing mode. A higher requested `divide` is reduced to that limit, and the response reports the effective `divide`. In compound sizing, each entry uses free balance divided by free slots. This preview does not change the saved job or its marketplace result and consumes no credits. Missing or incomplete raw signal history returns HTTP `409`.
 
 | Field | Type | Required / default | Description |
 |-------|------|-------------------|-------------|
 | `job_id` | string | Required | Completed portfolio backtest job ID |
-| `divide` | integer | `1` | Concurrent portfolio slots, clamped to 1–min(20, original portfolio symbols) |
+| `divide` | integer | `1` | Concurrent positions. Selected-portfolio replay clamps this to its historical overlap limit, capped at 20. |
 | `single_coin_slots` | boolean | `false` | Enable same-coin concurrent position replay; `divide` must not exceed `single_coin_max_slots`. |
 | `portfolio_selection` | boolean | `false` | Enable shared-balance replay for selected original coins. |
 | `selected_coins` | string array | Required for `portfolio_selection` | Non-empty list of original coins with a strictly positive effective independent return. |
@@ -2173,6 +2173,8 @@ For an eligible single-coin result, `result` includes `single_coin_max_slots`, b
 | `risk_pct` | number | Required when `risk_pct` (`0.1`–`100`) | Target stop-out loss as a percentage of available free balance. Position size accounts for stop distance, leverage, and modeled commission/spread; the model caps a position loss at its full stake. |
 | `initial_balance` | number | Saved job value | Optional positive starting-balance override |
 | `leverage` | integer | Saved job value | Optional futures replay leverage, 1–125; spot is forced to 1x |
+| `analysis_mode` | string | Optional | `slot_ranking` compares all supported slot counts. `coin_impact` compares the selected portfolio with one coin added or removed. Analysis requests are read-only. |
+| `impact_coin` | string | Required for `coin_impact` | Eligible original symbol to add or remove. The comparison needs at least one coin on each side. |
 
 Risk sizing is a backtest estimate: a forced exit, a gap in source data, or an
 execution price beyond the modeled stop can produce a different realized loss.
@@ -2181,6 +2183,33 @@ execution price beyond the modeled stop can produce a different realized loss.
 ```json
 {"job_id": "1784936800_6a2326", "divide": 3, "position_mode": "compound", "initial_balance": 1000, "leverage": 5}
 ```
+
+### Compare slot counts and coin impact
+
+Send `analysis_mode: "slot_ranking"` with `portfolio_selection: true`
+or `single_coin_slots: true`. Include the replay settings for the selected
+portfolio or independent coin. The response includes `best_divide`,
+`max_slots`, and a `candidates` entry for each slot count from 1 through
+`max_slots`. The server picks the highest net return. Equal returns favor
+lower maximum drawdown and then fewer slots.
+
+Send `analysis_mode: "coin_impact"` with `portfolio_selection: true`,
+the current `selected_coins`, and `impact_coin`. A selected coin is removed
+in the candidate. An unselected coin is added. The response includes
+`baseline`, `candidate`, the candidate `selected_coins`, `change`, and
+`comparable`. Each summary reports `divide`, `max_slots` for a coin comparison,
+`final_balance`, `total_return_pct`, `max_drawdown_pct`, `total_trades`, and
+`skipped_count`. Return and drawdown changes are reported in percentage
+points as candidate minus baseline. If an overlap limit changes the effective
+slot count, `comparable` is false. `recommend_removal` is true only for a
+comparable removal with higher return and equal or lower drawdown.
+
+Both modes use the original data period and saved signals with the request's
+replay settings. They start no new scan, charge no credits, and cannot be
+combined with `save`. An optional `expected_revision` must match the current
+`saved_revision`; a stale revision returns HTTP `409`. If the server cannot
+complete every candidate within its replay time budget, it returns HTTP `503`
+with `portfolio_analysis_unavailable` and no partial ranking.
 
 ### Save portfolio and independent results
 
@@ -2205,13 +2234,13 @@ endpoint shows the saved main summary. `result_trades` without explicit replay
 settings uses the saved main settings (or the saved coin settings when a coin
 is requested); explicit settings still select a preview.
 
-Only coins with a finite independent return strictly greater than zero may
-enter a shared portfolio. A saved, server-verified independent result takes
-precedence over the original independent result. Zero, negative, unknown and
-failed results are rejected by the API with HTTP `400` as well as disabled by
-the clients. If saving a coin would make an existing saved portfolio member
-non-profitable, HTTP `409` asks the caller to first save a portfolio excluding
-that coin; neither record changes on that failed request.
+Only original coins with a finite, strictly positive independent net return
+can be selected in a new shared replay or save. A verified saved independent
+result takes precedence over the original result. Invalid or non-positive
+selections return HTTP `400`; incomplete history returns HTTP `409`. Existing
+saved results remain readable. A change that would leave a non-profitable
+coin in a saved portfolio returns HTTP `409`. Save the portfolio without that
+coin before saving its new independent result.
 
 Writes use one atomic conditional snapshot per job. A different stale revision
 or a concurrent write returns HTTP `409`; reopen before retrying. Retrying an
