@@ -115,9 +115,8 @@ under the subscriber's credentials. An empty list is a valid result while the
 strategy is waiting for its entry conditions. Placing a trade requires a
 separate order action.
 
-The website's [workflow simulation](https://beyinfinance.com/developers#api-simulation)
-lets you compare a profitable single-asset or portfolio result with a completed
-loss, then follow the publisher and subscriber through a fictional listing.
-The [request playground](https://beyinfinance.com/developers#playground) uses
-local examples for the public operation index, including order and payment
-requests. Edits change the request preview. Responses are illustrative examples.
+The website's [API demo](https://beyinfinance.com/developers#api-demo) includes
+guided workflows and editable examples from the public operation index. Compare
+single-asset and portfolio results, follow a fictional listing from publishing
+to subscription, or inspect individual requests such as orders and payments.
+Edits update the request preview in your browser. Responses use sample data.
