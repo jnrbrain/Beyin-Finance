@@ -2105,12 +2105,12 @@ not start another scan or charge credits.
 | Field | Type | Required / default | Description |
 |-------|------|-------------------|-------------|
 | `job_id` | string | Required | Completed backtest job ID |
-| `coin` | string | Optional | Coin filter for portfolio trade results; ignored when `stream` is `signals` |
+| `coin` | string | Optional | Symbol filter for trades and time-sorted signals |
 | `offset` | integer | `0` | Zero-based row offset |
 | `limit` | integer | `100` | Page size, clamped to 1–200 |
 | `stream` | string | `trades` | `trades` returns entered orders; `signals` returns entered and skipped signals |
-| `sort_by` | string | Omitted | Optional `profit_pct`; sorts the complete selected stream before pagination |
-| `sort_descending` | boolean | `true` | Used with `sort_by=profit_pct`. `false` orders from the largest loss to the largest gain. Skipped signals stay after entered trades. |
+| `sort_by` | string | Omitted | `time` or `profit_pct`. Sorts the complete selected stream before pagination. |
+| `sort_descending` | boolean | `true` | Set `false` for oldest first or lowest return first. Profit sorting keeps skipped signals after entered trades. |
 | `tp_mode` | string | Omitted | Optional `body`, `midpoint`, or `wick`; recalculates returned rows from saved raw positions |
 | `stop_fill_model` | string | Omitted | Optional `targeted_stop` or `slippage_included`; applies to STOP exits when `tp_mode` is supplied |
 | `divide` | integer | Saved portfolio value | Optional portfolio replay override, clamped to 1–20 |
@@ -2119,7 +2119,15 @@ not start another scan or charge credits.
 | `initial_balance` | number | Saved portfolio value | Optional positive starting-balance override |
 | `risk_pct` | number | Saved portfolio value | Optional; required for `position_mode=risk_pct` |
 
-Without `sort_by`, records retain their existing chronological order. Profit sorting is performed before applying `offset` and `limit`, so every page follows the same whole-result order rather than sorting only the rows already loaded by a client.
+Without `sort_by`, records keep their existing source order. Time sorting uses
+the signal timestamp on the signal stream and the execution timestamp on the
+trade stream, falling back to the other timestamp when needed. Start at
+`offset: 0` after changing the sort or direction.
+
+`backtest_history_unavailable` indicates absent archived data.
+`backtest_history_temporarily_unavailable` (HTTP `503`) indicates a read
+failure and can be retried. `incomplete_portfolio_signal_history` indicates
+that a selected portfolio cannot be replayed from its archived inputs.
 
 When `tp_mode` or `stop_fill_model` is supplied, the API replays the job's saved raw positions and returns rows for that exit selection. `stream=trades` returns entered positions; `stream=signals` returns the selected entered and skipped signals. Portfolio requests can include the same sizing controls used by `resimulate_divide`. This does not start another scan or charge credits. A legacy job without saved scenario positions returns HTTP `409` instead of its unselected rows.
 
@@ -2158,6 +2166,11 @@ higher values are clamped.
 For an eligible single-coin result, `result` includes `single_coin_max_slots`, based on the maximum historical overlap of closed signals, capped at 20. Send `single_coin_slots: true` and `divide` to replay those saved signals with that many concurrent positions in the same coin. Each entry uses available cash divided by the number of free slots. Values above the reported maximum are rejected. The replay is read-only and uses no credits; incomplete or unavailable raw history returns an error. Open, unclosed signals are not counted in the overlap maximum.
 
 `portfolio_selection: true` with a non-empty `selected_coins` array replays complete saved raw signals for those original job coins. `allow_same_coin` enables concurrent positions in one coin. `max_portfolio_slots` is the peak number of replayable positions open at once for the selected coins and same-coin setting, capped at 20. This count is independent of the starting balance and sizing mode. A higher requested `divide` is reduced to that limit, and the response reports the effective `divide`. In compound sizing, each entry uses free balance divided by free slots. This preview does not change the saved job or its marketplace result and consumes no credits. Missing or incomplete raw signal history returns HTTP `409`.
+
+`peak_portfolio_slots` reports the historical overlap before applying the
+20-slot limit. With same-coin overlap enabled, a single coin can reach that
+limit. `skip_reason_counts` reports why signals did not enter, including
+`no_slot`, `coin_busy`, `low_balance`, `open_unclosed`, and `invalid`.
 
 The shared replay uses every archived signal for the selected coins, including
 signals skipped by the independent coin tests. It processes signals in entry
