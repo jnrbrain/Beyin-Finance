@@ -2159,6 +2159,12 @@ For an eligible single-coin result, `result` includes `single_coin_max_slots`, b
 
 `portfolio_selection: true` with a non-empty `selected_coins` array replays complete saved raw signals for those original job coins. `allow_same_coin` enables concurrent positions in one coin. `max_portfolio_slots` is the peak number of replayable positions open at once for the selected coins and same-coin setting, capped at 20. This count is independent of the starting balance and sizing mode. A higher requested `divide` is reduced to that limit, and the response reports the effective `divide`. In compound sizing, each entry uses free balance divided by free slots. This preview does not change the saved job or its marketplace result and consumes no credits. Missing or incomplete raw signal history returns HTTP `409`.
 
+The shared replay uses every archived signal for the selected coins, including
+signals skipped by the independent coin tests. It processes signals in entry
+time order, closing positions before evaluating new entries at the same time.
+Portfolios with incomplete scenario history return
+`incomplete_portfolio_signal_history` and the previous result remains readable.
+
 | Field | Type | Required / default | Description |
 |-------|------|-------------------|-------------|
 | `job_id` | string | Required | Completed portfolio backtest job ID |
@@ -2166,6 +2172,7 @@ For an eligible single-coin result, `result` includes `single_coin_max_slots`, b
 | `single_coin_slots` | boolean | `false` | Enable same-coin concurrent position replay; `divide` must not exceed `single_coin_max_slots`. |
 | `portfolio_selection` | boolean | `false` | Enable shared-balance replay for selected original coins. |
 | `selected_coins` | string array | Required for `portfolio_selection` | Non-empty list of original coins with a strictly positive effective independent return. |
+| `eligibility_mode` | string | Optional | `strict` rejects ineligible selections. Developer-key requests, analysis and saves already enforce this. |
 | `allow_same_coin` | boolean | `false` | Permit concurrent positions in the same selected coin when slots and funds are available. |
 | `independent_coin` | string | Optional | Select an independently simulated coin for its saved scenario replay. |
 | `position_mode` | string | `compound` | `compound`, `fixed`, or `risk_pct` |
@@ -2241,6 +2248,11 @@ selections return HTTP `400`; incomplete history returns HTTP `409`. Existing
 saved results remain readable. A change that would leave a non-profitable
 coin in a saved portfolio returns HTTP `409`. Save the portfolio without that
 coin before saving its new independent result.
+
+An older first-party account session requesting every completed original
+coin for a read-only preview can receive the eligible subset. The response
+identifies the effective `selected_coins` and any `excluded_coins`. Use the
+effective selection for subsequent requests.
 
 Writes use one atomic conditional snapshot per job. A different stale revision
 or a concurrent write returns HTTP `409`; reopen before retrying. Retrying an
