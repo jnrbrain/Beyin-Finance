@@ -2653,6 +2653,46 @@ match the publication snapshot.
 
 **Errors:** 404 listing not found (or removed and not owner).
 
+#### Backtest trade history
+
+`GET /tradingdata?request_type=marketplace_listing&listing_id=lst_abc123&history=true`
+
+Set `history=true` to read a page of simulated trades from the listing's
+published backtest. The response contains `backtest_history` in place of the
+listing detail. This view is available while the listing accepts subscribers.
+
+| Query parameter | Type | Description |
+|-----------------|------|-------------|
+| `history` | boolean | Set to `true` to select trade history. |
+| `coin` | string | Optional listed symbol. Omit for the published portfolio. |
+| `history_at` | number | Optional chart position between `0` and `1`. Centers the first page near that point. |
+| `history_offset` | integer | Optional zero-based offset. Overrides `history_at`. |
+| `history_limit` | integer | Optional page size. Default 25, maximum 50. |
+
+Rows are ordered from earliest to latest exit. Use `offset + rows.length` to
+request the next page when `has_more` is true. Trade timestamps use Unix
+seconds. `anchor_index` identifies the nearest trade when a chart position
+is supplied. An older listing without a verifiable publication archive
+returns `available: false`. Invalid paging or a coin outside the listing
+returns HTTP 400. The owner and subscribers within their paid period can
+request history through the authenticated listing detail with these same fields
+in the JSON body. History is limited to simulated trades.
+
+```json
+{
+  "backtest_history": {
+    "available": true,
+    "rows": [
+      {"coin": "BTC", "time": 1767225600, "exit_time": 1767232800, "entry": 65000, "exit_price": 65650, "profit_pct": 1, "result": "GAIN", "side": "long"}
+    ],
+    "total": 1,
+    "offset": 0,
+    "has_more": false,
+    "anchor_index": null
+  }
+}
+```
+
 ### Subscribe
 
 `POST /user?request_type=marketplace_subscribe`
@@ -2814,19 +2854,20 @@ new price.
 |-------|------|----------|
 | `listing_id` | string | Yes |
 
-:::{warning}
-Stops renewal for existing subscriptions, hides the listing from new buyers, and
-keeps the listing active until the last prepaid rider period ends.
-:::
+Unpublishing removes the listing from browse and blocks new subscriptions and
+renewals. If a prepaid subscription is still active, subscribers keep access
+until `expires_at`. If there are no active subscriptions, closure is immediate.
+The owner can repeat the request to check or finalize closure.
 
-**Response:**
+**Response while prepaid access is active:**
 ```json
 {"ok": true, "data": {"status": "active", "accepting_subscribers": false, "riders_notified": 5}}
 ```
 
-Unpublishing hides the listing from browse and blocks new subscriptions. Existing
-subscribers keep access until their prepaid `expires_at`; renewal is disabled and
-the listing is finalized after the last rider's prepaid period ends.
+**Response when closure is complete:**
+```json
+{"ok": true, "data": {"status": "removed", "accepting_subscribers": false, "riders_notified": 0}}
+```
 
 ### Submit Review
 
