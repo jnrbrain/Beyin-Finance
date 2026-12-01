@@ -369,6 +369,7 @@ No body required.
     "strategies": {
       "emacross": {
         "name": "emacross",
+        "display_name": "EMA Trend Takibi",
         "status": "active",
         "candle_count": 32,
         "direction_agnostic": true,
@@ -380,6 +381,10 @@ No body required.
   }
 }
 ```
+
+The `strategies` map is keyed by the account's stable `strategy_name`. Use
+`display_name` for labels when it is present and the map key for strategy
+operations.
 
 Connection values are booleans only. Referral entries use the documented
 identifier, amount and status fields.
@@ -1256,7 +1261,7 @@ regenerating.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `strategy_name` | string | Yes | Unique only within the authenticated user's account; lowercase alphanumeric, no spaces, min 4 chars, max 20 chars, at least 1 letter (`^[a-z0-9]+$`) |
+| `strategy_name` | string | Yes | Stable strategy identifier. Unique only within the authenticated user's account; lowercase alphanumeric, no spaces, min 4 chars, max 20 chars, at least 1 letter (`^[a-z0-9]+$`) |
 | `signal_mode` | string | Yes | `"signal_orders"` (entry + managed exit) or `"signal_only"` (entry signal only, no TP/SL) |
 | `entry_condition` | string | Yes | Entry condition in natural language (max 5000 chars) |
 | `tp_condition` | string | `signal_orders` only | Take-profit / exit condition: a percentage-based rule or dynamic candle-window rule (max 2000 chars) |
@@ -1333,6 +1338,8 @@ bypass is rejected when no safe faithful trading interpretation exists.
 
 Only safe editable/display fields are returned. Strategy source code, owner
 credentials and private metadata are not exposed.
+Use `display_name` for labels when available and preserve `strategy_name` for
+subsequent strategy and backtest requests.
 
 **Response:**
 ```json
@@ -1340,6 +1347,7 @@ credentials and private metadata are not exposed.
   "ok": true,
   "data": {
     "strategy_name": "emacross",
+    "display_name": "EMA Trend Takibi",
     "status": "active",
     "version": 3,
     "signal_mode": "signal_orders",
@@ -1398,12 +1406,11 @@ scoped to the authenticated owner, so a strategy you do not own is reported as
 
 `POST /user?request_type=strategy_edit`
 
-This credit-consuming endpoint uses the same `Idempotency-Key` replay and
-conflict rules as [Create Strategy](#create-strategy). Preserve the key across
-transport or session-refresh retries.
+Choose `mode` based on what you want to change:
 
-Two modes, selected by `mode`:
-
+- **`rename`** — update the display name of a strategy you own. This is a
+  synchronous, free change. The strategy identifier, version, backtests,
+  published listing title, and subscriptions keep their existing values.
 - **`rewrite`** — re-enter the strategy's conditions and regenerate the same
   strategy. An order strategy uses `entry_condition`, `tp_condition` and
   `sl_condition`; a signal-only strategy uses only `entry_condition`.
@@ -1411,10 +1418,15 @@ Two modes, selected by `mode`:
   the change; the generator revises the existing code. Conditions are left
   unchanged unless you also send them.
 
+`rewrite` and `ai_revise` consume credits and use the same `Idempotency-Key`
+replay and conflict rules as [Create Strategy](#create-strategy). Preserve the
+key across transport or session-refresh retries.
+
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `strategy_name` | string | Yes | Existing strategy you own |
-| `mode` | string | No | `"rewrite"` (re-enter conditions) or `"ai_revise"` (free-text change request). |
+| `strategy_name` | string | Yes | Stable identifier of an existing strategy you own |
+| `mode` | string | No | `"rename"` (display name), `"rewrite"` (conditions), or `"ai_revise"` (free-text change request). |
+| `display_name` | string | `rename` only | New display name. Use 1–64 characters after leading and trailing whitespace is removed. Line breaks and control characters are invalid. |
 | `entry_condition` | string | No | New entry condition |
 | `tp_condition` | string | Cond. | New take-profit / exit condition (percentage-based or dynamic). Required with `sl_condition` for a `signal_orders` rewrite. |
 | `sl_condition` | string | Cond. | New stop-loss / exit condition (percentage-based or dynamic). Required with `tp_condition` for a `signal_orders` rewrite. |
@@ -1422,11 +1434,29 @@ Two modes, selected by `mode`:
 
 The required condition fields mirror [Create Strategy](#create-strategy): the
 strategy's `signal_mode` decides whether `tp_condition` and `sl_condition` must
-be present.
+be present. Send name and trading rule changes in separate requests.
 
 :::{warning}
-Editing a strategy creates a new version and triggers AI code regeneration. All marketplace subscribers of this strategy will be automatically unsubscribed.
+Rewriting or revising the strategy logic creates a new version and triggers
+AI code regeneration. These modes automatically unsubscribe existing
+Marketplace subscribers of the strategy.
 :::
+
+**Example body (rename):**
+```json
+{"strategy_name": "emacross", "mode": "rename", "display_name": "EMA Trend Takibi"}
+```
+
+**Rename response:**
+```json
+{"ok": true, "data": {"strategy_name": "emacross", "display_name": "EMA Trend Takibi", "mode": "rename", "version": 2, "status": "active", "credits_charged": 0}}
+```
+
+Rename returns HTTP 400 with `invalid_display_name` for invalid input, HTTP
+404 for a missing or unowned strategy, or HTTP 409 with
+`strategy_rename_conflict` when generation is in progress or a concurrent
+update prevents the change. Refresh the strategy before retrying a conflict.
+HTTP 503 with `strategy_rename_unavailable` indicates a temporary write failure.
 
 **Example body (rewrite an order strategy with exit rules):**
 ```json
@@ -1438,7 +1468,7 @@ Editing a strategy creates a new version and triggers AI code regeneration. All 
 {"strategy_name": "emacross", "mode": "ai_revise", "revision_prompt": "Tighten the stop-loss and add a volume filter to the entry."}
 ```
 
-**Response:**
+**Rewrite or AI revision response:**
 ```json
 {"ok": true, "data": {"strategy_name": "emacross", "version": 3, "status": "generating", "generation_id": "302bc...", "idempotency_key": "a198e...", "idempotent_replay": false, "copiers_cancelled": true}}
 ```
@@ -2397,6 +2427,10 @@ non-integer page sizes return HTTP 400.
 Return the opaque cursor unchanged. Malformed cursors and non-integer page
 sizes return HTTP 400.
 
+For Marketplace signals, `public_name` and `strategy_name` contain the listing
+title. The filter accepts that title. Treat `position_key` as an opaque signal
+identifier and keep it out of labels.
+
 ### Preview a Manual Signal Entry
 
 `POST /user?request_type=signal_entry_preview`
@@ -2491,6 +2525,9 @@ with a different key is rejected with HTTP 409 `signal_already_entered`.
 Return the opaque cursor unchanged. Malformed cursors and non-integer page
 sizes return HTTP 400. Filters are evaluated on each result page; clients
 must continue while `has_more` is true even if a filtered page is empty.
+For Marketplace signals, `public_name` and `strategy_name` contain the listing
+title. The filter accepts that title. Treat `closed_key` as an opaque signal
+identifier.
 
 ---
 
@@ -2514,7 +2551,7 @@ identity is tracked for audit and entitlement checks.
 
 **Response:**
 ```json
-{"listings": [{"listing_id": "lst_abc123", "public_name": "trend-takip-edici-abc123", "strategy_name": "trend-takip-edici-abc123", "owner": "MT***A", "description": "EMA crossover strategy", "market_type": "spot", "asset_class": "crypto", "provider": "binance", "exchange": "binance", "data_source": "binance", "trading_enabled": true, "timeframe": "4h", "signal_mode": "full", "leverage": 1, "listed_coins": ["BTC", "ETH"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "status": "active", "total_pnl_pct": 12.5, "win_rate_pct": 68.0, "subscriber_count": 5, "total_signals_delivered": 42, "created_at": 1784000000, "is_owner": false, "subscription_status": "", "selected_coins": []}], "count": 1, "next_cursor": "base64...", "has_more": true}
+{"listings": [{"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "owner": "MT***A", "description": "EMA crossover strategy", "market_type": "spot", "asset_class": "crypto", "provider": "binance", "exchange": "binance", "data_source": "binance", "trading_enabled": true, "timeframe": "4h", "signal_mode": "full", "leverage": 1, "listed_coins": ["BTC", "ETH"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "status": "active", "total_pnl_pct": 12.5, "win_rate_pct": 68.0, "subscriber_count": 5, "total_signals_delivered": 42, "created_at": 1784000000, "is_owner": false, "subscription_status": "", "selected_coins": []}], "count": 1, "next_cursor": "base64...", "has_more": true}
 ```
 
 Send the returned cursor unchanged to fetch the next page. `has_more=false`
@@ -2551,8 +2588,8 @@ The public `GET /tradingdata` response is the unwrapped listing object. The
   "ok": true,
   "data": {
     "listing_id": "lst_abc123",
-    "public_name": "trend-takip-edici-abc123",
-    "strategy_name": "trend-takip-edici-abc123",
+    "public_name": "Trend Takip Edici",
+    "strategy_name": "Trend Takip Edici",
     "owner": "MT***A",
     "description": "EMA crossover strategy",
     "market_type": "spot",
@@ -2628,11 +2665,12 @@ metrics. `backtest_metrics.coins` includes only listed coins that passed
 server-side eligibility checks; failed and excluded coins are omitted. Signal
 metrics are based on closed strategy signals, not user-entered trades.
 
-`public_name` is the user-facing lowercase Latin alias; `strategy_name` is its
-compatibility alias. Legacy listings without `public_name` receive an alias
-derived from their public `listing_id`. Public and personalized listing detail
-responses never return `strategy_key`, `local_strategy_name`, or an internal
-strategy name as the title.
+Display `public_name` as plain text. `strategy_name` in a Marketplace response
+is a compatibility field containing the same public title. Use `listing_id` for
+lookups, subscriptions, and listing management. Public and personalized listing
+detail omit the private `strategy_key` and `local_strategy_name`. Older listings
+use their stored public alias without the generated ID suffix. A listing with
+no stored public title receives a generic label.
 
 For newly published full-mode listings, `backtest_metrics.equity_curve_pct`
 contains up to 120 points from the exact selected result, normalized to return
@@ -2711,7 +2749,7 @@ in the JSON body. History is limited to simulated trades.
 
 **Response:**
 ```json
-{"ok": true, "data": {"subscription_id": "sub_5c9f...", "listing_id": "lst_abc123", "strategy_name": "emacross", "active_coins": ["BTC", "ETH"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "credits_charged": 2, "next_charge_at": 1786600000, "expires_at": 1786600000, "bindings_created": 2}}
+{"ok": true, "data": {"subscription_id": "sub_5c9f...", "listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "active_coins": ["BTC", "ETH"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "credits_charged": 2, "next_charge_at": 1786600000, "expires_at": 1786600000, "bindings_created": 2}}
 ```
 
 The subscription ID is deterministic for the authenticated user and listing.
@@ -2748,12 +2786,12 @@ The subscription remains active, and its bindings remain usable until
 
 **Response:**
 ```json
-{"ok": true, "data": {"listings": [{"listing_id": "lst_abc123", "public_name": "trend-takip-edici-abc123", "strategy_name": "trend-takip-edici-abc123", "local_strategy_name": "emacross", "status": "active", "signal_mode": "full", "market_type": "spot", "asset_class": "crypto", "provider": "binance", "exchange": "binance", "data_source": "binance", "trading_enabled": true, "timeframe": "4h", "listed_coins": ["BTC"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "subscriber_count": 5, "total_signals_delivered": 42, "total_credits_earned": 100.0, "total_pnl_pct": 12.5, "win_rate_pct": 68.0, "created_at": 1784000000}], "last_evaluated_key": "base64...", "has_more": true}}
+{"ok": true, "data": {"listings": [{"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "local_strategy_name": "emacross", "status": "active", "signal_mode": "full", "market_type": "spot", "asset_class": "crypto", "provider": "binance", "exchange": "binance", "data_source": "binance", "trading_enabled": true, "timeframe": "4h", "listed_coins": ["BTC"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "subscriber_count": 5, "total_signals_delivered": 42, "total_credits_earned": 100.0, "total_pnl_pct": 12.5, "win_rate_pct": 68.0, "created_at": 1784000000}], "last_evaluated_key": "base64...", "has_more": true}}
 ```
 
 `local_strategy_name` is returned only by this authenticated owner-scoped
-endpoint to map a listing back to the publisher's local strategy. Public
-Marketplace responses and subscriber responses use the public alias instead.
+endpoint to map a listing back to the publisher's local strategy. Display
+the listing's `public_name`.
 
 ### My Subscriptions
 
@@ -2766,7 +2804,7 @@ Marketplace responses and subscriber responses use the public alias instead.
 
 **Response:**
 ```json
-{"ok": true, "data": {"subscriptions": [{"subscription_id": "sub_xyz789", "listing_id": "lst_abc123", "public_name": "trend-takip-edici-abc123", "strategy_name": "trend-takip-edici-abc123", "name": "trend-takip-edici-abc123", "creator_beyin_id": "ABC123", "selected_coins": ["BTC"], "status": "active", "end_reason": "", "auto_renew": false, "pending_end_reason": "cancelled_by_subscriber", "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "signals_received": 12, "credits_spent": 2.0, "next_charge_at": 1786600000, "expires_at": 1786600000, "ended_at": 0, "created_at": 1784000000, "divide": 1, "scope": "", "run_config": {}}], "last_evaluated_key": "base64...", "has_more": true}}
+{"ok": true, "data": {"subscriptions": [{"subscription_id": "sub_xyz789", "listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "name": "Trend Takip Edici", "creator_beyin_id": "ABC123", "selected_coins": ["BTC"], "status": "active", "end_reason": "", "auto_renew": false, "pending_end_reason": "cancelled_by_subscriber", "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "signals_received": 12, "credits_spent": 2.0, "next_charge_at": 1786600000, "expires_at": 1786600000, "ended_at": 0, "created_at": 1784000000, "divide": 1, "scope": "", "run_config": {}}], "last_evaluated_key": "base64...", "has_more": true}}
 ```
 
 For both account lists, return the cursor unchanged to fetch the next result
@@ -2783,8 +2821,8 @@ with the same key return `409 idempotency_conflict`.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `strategy_key` | string | Yes | Lowercase letters and numbers only |
-| `public_name` | string | Yes | Publisher-entered name, 1-64 characters. The server transliterates it to a lowercase Latin slug and adds a unique suffix shared with `listing_id`. |
+| `strategy_key` | string | Yes | The publisher's stable `strategy_name`, made up of lowercase letters and numbers |
+| `public_name` | string | Yes | Publisher-entered title, 1–64 characters after leading and trailing whitespace is removed. Preserves case, punctuation, and Unicode characters. Line breaks and control characters are invalid. |
 | `description` | string | No | Max 500 chars, no HTML |
 | `monthly_price_credits` | number | Yes | 0 for a free subscription, or 0.1 - 10 for a paid fixed MONTHLY fee in credits (billing is monthly, prepaid) |
 | `signal_mode` | string | No | `"full"` (default) or `"signal_only"` |
@@ -2803,11 +2841,9 @@ default to Compound. To publish for free, send the number `0` in
 `monthly_price_credits`.
 
 `strategy_key` privately maps the listing to the publisher's local strategy.
-It is used only for owner-scoped validation, signal lookup and binding creation;
-it is not returned to Marketplace customers. A public name such as
-`Trend Takip Edici` becomes a lowercase Latin slug such as
-`trend-takip-edici-a1b2c3d4e5f6`. The suffix is shared with the unique
-`listing_id`, so two publishers may choose the same words without colliding.
+Marketplace customers receive the supplied `public_name` as the title. Listing
+titles can repeat across publishers because `listing_id` uniquely identifies
+each listing.
 
 **Example body:**
 ```json
@@ -2816,10 +2852,13 @@ it is not returned to Marketplace customers. A public name such as
 
 **Response:**
 ```json
-{"ok": true, "data": {"listing_id": "lst_a1b2c3d4e5f6", "public_name": "trend-takip-edici-a1b2c3d4e5f6", "strategy_name": "trend-takip-edici-a1b2c3d4e5f6", "status": "active", "listed_coins": ["BTC", "ETH"], "rejected_coins": {}, "monthly_price_credits": 0, "billing_period": "monthly", "signal_mode": "full", "backtest_job_id": "job-123", "backtest_saved_revision": 7, "backtest_result_view": "saved_portfolio", "total_pnl_pct": 356.52, "win_rate_pct": 72, "backtest_metrics": {"total_return_pct": 356.52, "win_rate_pct": 72, "total_trades": 80, "max_drawdown_pct": 18.5, "profit_factor": 1.9, "sharpe_ratio": 1.4, "sortino_ratio": 2.1, "calmar_ratio": 1.8, "expectancy_pct": 0.62, "avg_signals_per_month": 18.4}, "backtest_summary": {"BTC": {"pnl_pct": 12.5, "win_rate": 68.0, "trades": 42}, "ETH": {"pnl_pct": 24.0, "win_rate": 70.0, "trades": 38}}}}
+{"ok": true, "data": {"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "status": "active", "listed_coins": ["BTC", "ETH"], "rejected_coins": {}, "monthly_price_credits": 0, "billing_period": "monthly", "signal_mode": "full", "backtest_job_id": "job-123", "backtest_saved_revision": 7, "backtest_result_view": "saved_portfolio", "total_pnl_pct": 356.52, "win_rate_pct": 72, "backtest_metrics": {"total_return_pct": 356.52, "win_rate_pct": 72, "total_trades": 80, "max_drawdown_pct": 18.5, "profit_factor": 1.9, "sharpe_ratio": 1.4, "sortino_ratio": 2.1, "calmar_ratio": 1.8, "expectancy_pct": 0.62, "avg_signals_per_month": 18.4}, "backtest_summary": {"BTC": {"pnl_pct": 12.5, "win_rate": 68.0, "trades": 42}, "ETH": {"pnl_pct": 24.0, "win_rate": 70.0, "trades": 38}}}}
 ```
 
-**Errors:** 400 invalid strategy, public name, price or coin list; 403 wrong strategy/user; 409 incomplete, missing, unsupported, non-full-range, non-profitable or stale saved result; 400 no eligible coins (`"code": "no_eligible_coins"`); 404 strategy not found.
+**Errors:** 400 invalid strategy, title (`invalid_public_name`), price or coin
+list, or no eligible coins (`no_eligible_coins`). 403 if the strategy belongs
+to another user. 404 if the strategy is missing. 409 if the backtest is
+incomplete, missing, unsupported, too short, unprofitable, or stale.
 
 ### Update Listing
 
@@ -2828,8 +2867,23 @@ it is not returned to Marketplace customers. A public name such as
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `listing_id` | string | Yes | |
+| `public_name` | string | No | New listing title, using the same rules as [Publish Strategy](#publish-strategy) |
 | `monthly_price_credits` | number | No | 0 for a free subscription, or 0.1 - 10 for a paid monthly fee |
 | `description` | string | No | Max 500 chars, no HTML |
+
+The owner can update an active listing's title to restore the original spelling
+of an older title. A title-only update preserves the listing ID and subscription
+terms.
+
+**Title update request and response:**
+
+```json
+{"listing_id": "lst_abc123", "public_name": "Trend Takip Edici"}
+```
+
+```json
+{"ok": true, "data": {"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "updated_fields": ["public_name"]}}
+```
 
 :::{danger}
 Changing the price stops renewal for existing subscribers; their prepaid period
@@ -2843,14 +2897,17 @@ and bindings remain active until expiry.
 
 **Response:**
 ```json
-{"ok": true, "data": {"listing_id": "lst_abc123", "updated_fields": ["monthly_price_credits"], "subscriptions_renewal_stopped": 3, "note": "Price changed 2 -> 3. Existing subscribers keep their prepaid period; auto-renew is turned off."}}
+{"ok": true, "data": {"listing_id": "lst_abc123", "updated_fields": ["monthly_price_credits", "description"], "subscriptions_renewal_stopped": 3, "note": "Price changed 2 -> 3. Existing subscribers keep their prepaid period; auto-renew is turned off."}}
 ```
 
 Changing the price stops auto-renewal for existing subscribers but does not
 remove their bindings or end their already-paid period. New subscribers use the
 new price.
 
-**Errors:** 400 nothing to update / invalid price / HTML in description, 400 listing not active, 403 not your listing, 404 listing not found.
+**Errors:** 400 nothing to update, invalid title (`invalid_public_name`) or
+price, HTML in description, or listing not active. 403 if the caller does not
+own the listing. 404 if the listing is missing. 409 if the listing becomes
+unavailable during the update.
 
 ### Unpublish Listing
 

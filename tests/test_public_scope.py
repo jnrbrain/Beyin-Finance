@@ -176,16 +176,41 @@ class PublicReferenceScopeTests(unittest.TestCase):
         )
         self.assertIn("It is not a separate market-data source", PUBLISHED_SOURCE)
 
-    def test_local_strategy_names_stay_private_behind_public_marketplace_aliases(self):
+    def test_marketplace_examples_use_listing_titles_and_keep_strategy_keys_private(self):
         self.assertIn(
             "Unique only within the authenticated user's account",
             ENDPOINTS,
         )
-        self.assertIn('`public_name` | string | Yes', ENDPOINTS)
-        self.assertIn("trend-takip-edici-a1b2c3d4e5f6", ENDPOINTS)
-        self.assertIn("`strategy_key` privately maps the listing", ENDPOINTS)
-        self.assertIn("not returned to Marketplace customers", ENDPOINTS)
-        self.assertIn("`local_strategy_name` is returned only", ENDPOINTS)
+        marketplace = ENDPOINTS.split("## Marketplace\n", 1)[1].split("\n## ", 1)[0]
+
+        def examples(heading):
+            section = marketplace.split(f"### {heading}\n", 1)[1].split(
+                "\n### ", 1
+            )[0]
+            return [
+                json.loads(block)
+                for block in re.findall(r"^```json[ \t]*\n(.*?)^```$", section, re.M | re.S)
+            ]
+
+        publish_request, publish_response = examples("Publish Strategy")
+        listings = (
+            examples("Browse Listings")[0]["listings"][0],
+            examples("Listing Detail")[0]["data"],
+            examples("Subscribe")[-1]["data"],
+            examples("My Subscriptions")[0]["data"]["subscriptions"][0],
+            publish_response["data"],
+        )
+        for listing in listings:
+            with self.subTest(listing=listing):
+                self.assertIn("listing_id", listing)
+                self.assertEqual(listing["public_name"], publish_request["public_name"])
+                self.assertEqual(listing["strategy_name"], listing["public_name"])
+                self.assertNotIn("strategy_key", listing)
+                self.assertNotIn("local_strategy_name", listing)
+
+        owner_listing = examples("My Listings")[0]["data"]["listings"][0]
+        self.assertEqual(owner_listing["local_strategy_name"], publish_request["strategy_key"])
+        self.assertEqual(owner_listing["public_name"], publish_request["public_name"])
 
     def test_backtest_lookback_uses_runtime_preflight_not_fixed_5000_cap(self):
         strategy_reference = ENDPOINTS.split("## Strategy", 1)[1].split(

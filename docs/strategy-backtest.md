@@ -34,6 +34,11 @@ Read [strategy detail](endpoints.md#get-strategy-detail) with the same
 `last_error` or `capability_summary` when present. An in-progress generation
 can be [cancelled](endpoints.md#cancel-strategy-generation).
 
+To change the name shown in your account, use
+[Edit Strategy](endpoints.md#edit-strategy) with `mode: "rename"` and the new
+`display_name`. Continue sending the original `strategy_name` in strategy
+and backtest requests.
+
 ## 2. Estimate and launch a backtest
 
 Send [Estimate Cost](endpoints.md#estimate-cost) with your strategy and
@@ -83,13 +88,14 @@ is being saved or is already available.
 2. Select the instruments and confirm the listing terms. For an original
    result, omit `backtest_saved_revision` or send `0`. For a saved portfolio,
    send the exact `saved_revision` from the result and use its selected coins.
-3. Submit [Publish Strategy](endpoints.md#publish-strategy) with the result's
-   `job_id` as `backtest_job_id` and a fresh `Idempotency-Key`. The API checks
-   result and coin eligibility.
+3. Submit [Publish Strategy](endpoints.md#publish-strategy) with the title to
+   display as `public_name`, the result's `job_id` as `backtest_job_id`, and a
+   fresh `Idempotency-Key`. The API checks result and coin eligibility.
    If the result is stale, reopen it and confirm the selection before resubmitting.
 
-Retain the returned `listing_id`. If the response is interrupted, retry within
-24 hours with the same key and inputs or check
+Display the returned `public_name` and retain `listing_id` for subsequent
+listing actions. If the response is interrupted, retry within 24 hours with
+the same key and inputs or check
 [My Listings](endpoints.md#my-listings) for the listing.
 
 ## 5. Subscribe and receive a signal
