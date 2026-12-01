@@ -336,6 +336,8 @@ No body required.
   "ok": true,
   "data": {
     "beyin_id": "<BEYIN_ID>",
+    "app_theme": "dark",
+    "app_language": "en",
     "plan": "pro",
     "beyin_credits": 7.35,
     "license_expires_at": 1790000000,
@@ -388,6 +390,13 @@ operations.
 
 Connection values are booleans only. Referral entries use the documented
 identifier, amount and status fields.
+
+`app_theme` returns the saved `light` or `dark` appearance choice. A `null`
+value means the account has yet to choose and the app uses the device
+appearance. The account holder can save a choice in the app's settings.
+`app_language` is the latest reported UI language (`en` or `tr`), or `null`
+when it has yet to be reported. The app resolves language from the device
+unless a language was selected on that installation.
 
 ### Get Login History
 
@@ -2550,13 +2559,17 @@ identity is tracked for audit and entitlement checks.
 | `market_type` | string | No | `"spot"` or `"futures"` |
 | `timeframe` | string | No | e.g. `"4h"` |
 | `coin` | string | No | Filter by one listed coin |
+| `owner` | string | No | Filter by the publisher's six-character Beyin ID |
 | `limit` | number | No | Default 50, min 1, max 100 |
 | `cursor` | string | No | Opaque cursor returned by the previous page |
 
 **Response:**
 ```json
-{"listings": [{"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "owner": "MT***A", "description": "EMA crossover strategy", "market_type": "spot", "asset_class": "crypto", "provider": "binance", "exchange": "binance", "data_source": "binance", "trading_enabled": true, "timeframe": "4h", "signal_mode": "full", "leverage": 1, "listed_coins": ["BTC", "ETH"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "status": "active", "total_pnl_pct": 12.5, "win_rate_pct": 68.0, "subscriber_count": 5, "total_signals_delivered": 42, "created_at": 1784000000, "is_owner": false, "subscription_status": "", "selected_coins": []}], "count": 1, "next_cursor": "base64...", "has_more": true}
+{"listings": [{"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "owner": "AB2JK3", "description": "EMA crossover strategy", "market_type": "spot", "asset_class": "crypto", "provider": "binance", "exchange": "binance", "data_source": "binance", "trading_enabled": true, "timeframe": "4h", "signal_mode": "full", "leverage": 1, "listed_coins": ["BTC", "ETH"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "status": "active", "total_pnl_pct": 12.5, "win_rate_pct": 68.0, "subscriber_count": 5, "total_signals_delivered": 42, "created_at": 1784000000, "is_owner": false, "subscription_status": "", "selected_coins": []}], "count": 1, "next_cursor": "base64...", "has_more": true}
 ```
+
+`owner` is the publisher's six-character Beyin ID. An invalid legacy ID is
+represented by an empty string.
 
 Send the returned cursor unchanged to fetch the next page. `has_more=false`
 and a null cursor identify the final page. Malformed cursors and non-integer
@@ -2567,17 +2580,16 @@ page sizes return HTTP 400 instead of silently restarting at page one.
 `GET /tradingdata?request_type=marketplace_listing&listing_id=lst_abc123`
 
 Guest-accessible and subject to service-level protections. The public response
-masks owner data and does not include caller-specific ownership
-or subscription state. Use the authenticated `/user` listing-detail endpoint
-below when those fields are needed.
+includes the publisher's Beyin ID in `owner`. Use the authenticated `/user`
+listing-detail endpoint for caller-specific ownership and subscription state.
 
 For the authenticated caller's ownership and subscription state, use:
 
 `POST /user?request_type=marketplace_listing_detail`
 
 This authenticated form adds `is_owner`, `subscription_status`, and
-`selected_coins` for the caller. The public `owner` value remains masked for
-everyone, including the listing owner; only `is_owner` changes for that caller.
+`selected_coins` for the caller. The `owner` value uses the same publisher ID
+as the public response.
 
 The public `GET /tradingdata` response is the unwrapped listing object. The
 `ok`/`data` envelope shown below is the authenticated `/user` response.
@@ -2594,7 +2606,7 @@ The public `GET /tradingdata` response is the unwrapped listing object. The
     "listing_id": "lst_abc123",
     "public_name": "Trend Takip Edici",
     "strategy_name": "Trend Takip Edici",
-    "owner": "MT***A",
+    "owner": "AB2JK3",
     "description": "EMA crossover strategy",
     "market_type": "spot",
     "asset_class": "crypto",
@@ -2650,8 +2662,7 @@ The public `GET /tradingdata` response is the unwrapped listing object. The
 }
 ```
 
-`is_owner` is evaluated for the authenticated caller. The `owner` field stays
-masked for both the creator and other readers. When that caller has a
+`is_owner` is evaluated for the authenticated caller. When that caller has a
 deterministic subscription for the listing, `subscription_status` and
 `selected_coins` describe it; otherwise they are an empty string and list.
 For full backtest listings, `total_pnl_pct`, `win_rate_pct`, and
@@ -3269,9 +3280,10 @@ An empty list means no cached result is currently available for that category.
 
 `GET /tradingdata?request_type=market_candles&category=commodities&symbol=GOLD&timeframe=1h&limit=200`
 
-Returns historical candles for supported Dukascopy instruments. The handler
-uses a short in-memory cache, then fetches Dukascopy data, and then attempts a
-stored-data fallback.
+Returns candles for supported Dukascopy instruments. A request without
+`end_time` first looks for recent Dukascopy candles and falls back to the
+stored archive when the live source is unavailable. An `end_time` request reads
+directly from the archive.
 
 | Query parameter | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -3279,23 +3291,30 @@ stored-data fallback.
 | `symbol` | string | Yes | Dukascopy symbol such as `EURUSD` or `GOLD` |
 | `timeframe` | string | No | Default `1h`; `interval` is an alias. Supported: `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`, `4h`, `1d` |
 | `limit` | integer | No | Default 200; clamped to 200–500 |
+| `end_time` | integer | No | Inclusive upper bound on candle open time, in Unix milliseconds. To page backward, send the oldest returned `open_time` minus one. |
 
 **Response:**
 ```json
 {
-  "klines": [{"open_time": 1784900000000, "open": "1.08", "high": "1.09", "low": "1.07", "close": "1.085", "volume": "0", "close_time": 1784903600000}],
-  "candles": [{"open_time": 1784900000000, "open": "1.08", "high": "1.09", "low": "1.07", "close": "1.085", "volume": "0", "close_time": 1784903600000}],
-  "symbol": "EURUSD",
+  "klines": [{"open_time": 1784901600000, "open": "4275.14", "high": "4280.2", "low": "4270.63", "close": "4276.15", "volume": "12.4", "close_time": 1784905199999}],
+  "candles": [{"open_time": 1784901600000, "open": "4275.14", "high": "4280.2", "low": "4270.63", "close": "4276.15", "volume": "12.4", "close_time": 1784905199999}],
+  "symbol": "GOLD",
   "interval": "1h",
   "timeframe": "1h",
   "source": "dukascopy",
-  "count": 1
+  "count": 1,
+  "archived": true,
+  "data_through": 1784901600000
 }
 ```
 
-The `candles` and `klines` arrays currently contain the same rows. If neither
-historical source is available, a live-price fallback may return a single
-synthetic candle; do not treat that fallback as a historical series.
+`candles` and `klines` contain the same rows, ordered from oldest to newest.
+`archived` indicates the page came from stored data. `data_through` is the
+latest returned candle's open time, or `null` for an empty page. Archived
+pages may end before the present or contain gaps in coverage. If neither
+source is available for a request without `end_time`, the live-price fallback
+may return a single synthetic candle whose open and close timestamps are
+identical. Archived pages contain only stored historical candles.
 
 ### Sentiment Breakout Signals
 
