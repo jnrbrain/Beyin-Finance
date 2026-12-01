@@ -2789,12 +2789,18 @@ with the same key return `409 idempotency_conflict`.
 | `monthly_price_credits` | number | Yes | 0 for a free subscription, or 0.1 - 10 for a paid fixed MONTHLY fee in credits (billing is monthly, prepaid) |
 | `signal_mode` | string | No | `"full"` (default) or `"signal_only"` |
 | `requested_coins` | string[] | Yes | Non-empty list of selected result coins to evaluate; the server lists only eligible profitable coins |
-| `backtest_job_id` | string | Required for `full` | Selected completed full-range backtest job; server checks its owner, strategy, range and raw data |
+| `backtest_job_id` | string | Required for `full` | Completed full-range Compound backtest. The server verifies its owner, strategy, sizing, range and raw data. |
 | `backtest_saved_revision` | integer | No | `0` or omitted selects the immutable original result. A positive value selects that exact saved portfolio revision returned by the authenticated backtest result view. |
 
 :::{warning}
 Requirements for `signal_mode=full`: Select a completed portfolio or single-asset result that proves full available history and has a positive aggregate return. The server resolves the job only under the authenticated user's storage, checks strategy and raw-data integrity, and never trusts a return sent by the client. With `backtest_saved_revision=0` or omitted, the aggregate comes from the immutable original result. With a positive revision, the server requires that exact saved portfolio revision, verifies that its source ETags still match, and requires `requested_coins` to exactly match its saved `selected_coins`. The listing's aggregate comes from that server-calculated saved replay; full-range proof and per-coin eligibility remain tied to the immutable original result. If the saved revision or source data changed, the server returns HTTP 409 and the publisher must reopen the backtest and select it again. Only coins with positive original per-coin return, at least 10 trades, and per-trade geometric gain strictly above 1.001 are listed; a saved portfolio is rejected if any selected coin is ineligible. The mobile and web publishing forms select a verified result and derive the coin scope automatically. `signal_mode=signal_only` remains available to API clients, requires no backtest and accepts every requested coin.
 :::
+
+The selected original result or saved revision must use `position_mode:
+compound`. Fixed and risk-based results return HTTP 409 with
+`code: "backtest_compound_required"`. Legacy results without a sizing mode
+default to Compound. To publish for free, send the number `0` in
+`monthly_price_credits`.
 
 `strategy_key` privately maps the listing to the publisher's local strategy.
 It is used only for owner-scoped validation, signal lookup and binding creation;
