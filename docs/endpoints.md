@@ -500,6 +500,10 @@ HTTP 400.
 
 Requires Binance API keys linked. No body params.
 
+`data.unavailable_wallets`, when present, lists wallets (`spot`, `futures`,
+`funding`) whose balances could not be verified. Treat their empty maps as
+unavailable. An empty map for any other wallet is a verified empty balance.
+
 **Response:**
 ```json
 {
