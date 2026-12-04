@@ -70,6 +70,7 @@ class PublicReferenceScopeTests(unittest.TestCase):
         "referral_list",
         "referral_redeem",
         "set_inviter",
+        "signal_detail",
         "signal_history",
         "signal_entry_preview",
         "signal_entry_submit",

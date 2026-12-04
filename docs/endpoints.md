@@ -2414,6 +2414,7 @@ non-integer page sizes return HTTP 400.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `strategy_name` | string or string[] | No | Filter by strategy. Single string or array. Omit for all signals. |
+| `listing_id` | string | No | Filter by exact Marketplace listing ID. Use this when different listings share a title. |
 | `page_size` | integer | No | Default 25, min 1, max 50 |
 | `last_evaluated_key` | string | No | Opaque cursor returned by the previous page |
 
@@ -2427,6 +2428,11 @@ non-integer page sizes return HTTP 400.
 {"strategy_name": ["emacross", "rsibounce"]}
 ```
 
+**Example body (one Marketplace listing):**
+```json
+{"listing_id": "lst_abc123"}
+```
+
 **Example body (all signals):**
 ```json
 {}
@@ -2434,15 +2440,26 @@ non-integer page sizes return HTTP 400.
 
 **Response:**
 ```json
-{"ok": true, "data": {"signals": [{"position_key": "emacross#BTC#1784850000", "coin": "BTC", "strategy_name": "emacross", "owner": "<BEYIN_ID>", "side": "LONG", "signal_mode": "signal_orders", "entry_price": "67234.50", "limit_price": "69500.00", "stop_price": "65800.00", "source": "user", "created_at": 1784850000, "is_active": true, "entry_status": "", "last_entered_at": 0}], "count": 1, "last_evaluated_key": "base64...", "has_more": true}}
+{"ok": true, "data": {"signals": [{"position_key": "emacross#BTC#1784850000", "coin": "BTC", "symbol": "BTCUSDT", "market_type": "spot", "timeframe": "4h", "leverage": "1", "order_id": "AUTO#49ef90a3b61d1a22", "strategy_name": "emacross", "owner": "<BEYIN_ID>", "side": "LONG", "signal_mode": "signal_orders", "entry_price": "67234.50", "limit_price": "69500.00", "stop_price": "65800.00", "source": "user", "created_at": 1784850000, "is_active": true, "entry_status": "", "last_entered_at": 0}], "count": 1, "last_evaluated_key": "base64...", "has_more": true}}
 ```
 
-Return the opaque cursor unchanged. Malformed cursors and non-integer page
-sizes return HTTP 400.
+This read-only account feed requires `read` permission when using a Developer
+API key. Signal prices describe the strategy event. Check `entry_status` and
+[Get Order History](#get-order-history) for exchange activity.
 
-For Marketplace signals, `public_name` and `strategy_name` contain the listing
-title. The filter accepts that title. Treat `position_key` as an opaque signal
-identifier and keep it out of labels.
+Filters are evaluated on each result page. Continue while `has_more` is true,
+even if a filtered page is empty, and return the opaque cursor unchanged.
+Malformed cursors and non-integer page sizes return HTTP 400.
+
+For Marketplace signals, display `public_name` as the listing title. The
+`strategy_name` filter accepts this title, which can be shared by multiple
+publishers. Filter by the returned `listing_id` to identify a specific listing
+across title changes. The response can include `symbol`, `market_type`,
+`data_market`, `timeframe`, `leverage`, and `order_id`. `market_type` is the
+execution market. If `data_market` is present, it identifies the market that
+supplied the candles. A legacy row may omit fields where the original market
+details are unavailable. Use `position_key` as the
+opaque signal identifier and as `signal_position_key` for a supported order action.
 
 ### Preview a Manual Signal Entry
 
@@ -2523,6 +2540,7 @@ with a different key is rejected with HTTP 409 `signal_already_entered`.
 |-------|------|-------------|
 | `coin` | string | Filter by coin |
 | `strategy_name` | string | Filter by strategy |
+| `listing_id` | string | Filter by exact Marketplace listing ID |
 | `owner` | string | Filter by signal owner |
 
 **Example body:**
@@ -2538,9 +2556,41 @@ with a different key is rejected with HTTP 409 `signal_already_entered`.
 Return the opaque cursor unchanged. Malformed cursors and non-integer page
 sizes return HTTP 400. Filters are evaluated on each result page; clients
 must continue while `has_more` is true even if a filtered page is empty.
-For Marketplace signals, `public_name` and `strategy_name` contain the listing
-title. The filter accepts that title. Treat `closed_key` as an opaque signal
-identifier.
+A closed signal reports the strategy outcome. Use [Get Order History](#get-order-history)
+for tracked exchange orders. For Marketplace signals, display `public_name` as
+the listing title. Set `filters.listing_id` to select the exact listing.
+Market fields follow the active signal format. Treat `closed_key` as an
+opaque signal identifier.
+
+### Signal Detail
+
+`POST /user?request_type=signal_detail`
+
+Read one signal from the authenticated account with a session or a Developer
+API key with `read` permission. Send exactly one opaque identifier.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `position_key` | string | One of the two | Identifier from an active signal or a signal-delivery notification. It also resolves the retained signal after closure. |
+| `closed_key` | string | One of the two | Identifier from a row in Signal History. |
+
+**Example body:**
+```json
+{"position_key": "emacross#BTC#1784850000000"}
+```
+
+**Response after closure:**
+```json
+{"ok": true, "data": {"signal": {"position_key": "emacross#BTC#1784850000000", "closed_key": "1784950000#emacross#BTC#1784850000000#AUTO#49ef90a3b61d1a22", "coin": "BTC", "symbol": "BTCUSDT", "market_type": "spot", "data_market": "spot", "timeframe": "4h", "leverage": "1", "order_id": "AUTO#49ef90a3b61d1a22", "strategy_name": "emacross", "owner": "<BEYIN_ID>", "side": "LONG", "signal_mode": "signal_orders", "entry_price": "67234.50", "limit_price": "69500.00", "stop_price": "65800.00", "exit_price": "69500.00", "result": "GAIN", "close_type": "TARGET", "source": "user", "created_at": 1784850000, "closed_at": 1784950000, "status": "closed", "is_active": false, "entry_status": "", "last_entered_at": 0}}, "timestamp": 1784950001}
+```
+
+`status` is `opened` or `closed`. Closed signals also include `closed_key`,
+`closed_at`, `exit_price`, `result`, and `close_type`. To check actual exchange
+fills, use [Get Order History](#get-order-history).
+
+Invalid keys return HTTP 400 `validation_failed`. A missing signal, a signal
+outside the caller's account, or a signal removed by retention returns HTTP
+404 `signal_not_found`. HTTP 503 `signal_detail_unavailable` can be retried.
 
 ---
 
@@ -2801,12 +2851,26 @@ The subscription remains active, and its bindings remain usable until
 
 **Response:**
 ```json
-{"ok": true, "data": {"listings": [{"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "local_strategy_name": "emacross", "status": "active", "signal_mode": "full", "market_type": "spot", "asset_class": "crypto", "provider": "binance", "exchange": "binance", "data_source": "binance", "trading_enabled": true, "timeframe": "4h", "listed_coins": ["BTC"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "subscriber_count": 5, "total_signals_delivered": 42, "total_credits_earned": 100.0, "total_pnl_pct": 12.5, "win_rate_pct": 68.0, "created_at": 1784000000}], "last_evaluated_key": "base64...", "has_more": true}}
+{"ok": true, "data": {"listings": [{"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "local_strategy_name": "emacross", "status": "active", "accepting_subscribers": true, "signal_mode": "full", "market_type": "spot", "asset_class": "crypto", "provider": "binance", "exchange": "binance", "data_source": "binance", "trading_enabled": true, "timeframe": "4h", "listed_coins": ["BTC"], "coin_scan_status": {"BTC": {"last_scanned_at": 1784950300, "last_delivered_at": 1784950000, "status": "no_signal", "reason": "no_signal"}}, "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "subscriber_count": 5, "total_signals_delivered": 42, "total_credits_earned": 100.0, "total_pnl_pct": 12.5, "win_rate_pct": 68.0, "created_at": 1784000000}], "last_evaluated_key": "base64...", "has_more": true}}
 ```
 
 `local_strategy_name` is returned only by this authenticated owner-scoped
 endpoint to map a listing back to the publisher's local strategy. Display
 the listing's `public_name`.
+
+`coin_scan_status` is an object keyed by listed coin. A coin can be absent until
+its first scan. Both timestamps use Unix seconds and can be `null`.
+`last_scanned_at` reflects the latest recorded outcome. Identical outcomes
+update that timestamp at most once every five minutes. `last_delivered_at`
+records the latest signal written to a subscriber's signal feed.
+
+| `status` | Possible `reason` |
+|----------|-------------------|
+| `delivered` | `null` |
+| `no_signal` | `no_signal` |
+| `skipped` | `live_candle_limit`, `no_active_subscription`, `direction_filtered`, `cooldown`, `duplicate_signal` |
+| `error` | `scan_failed`, `strategy_unavailable`, `data_unavailable` |
+| `null` | `null` when only a delivery timestamp is available |
 
 ### My Subscriptions
 
@@ -2829,10 +2893,30 @@ page. Malformed cursors and non-integer page sizes return HTTP 400.
 
 `POST /user?request_type=marketplace_publish`
 
-Send an `Idempotency-Key` header of 8–128 letters, digits, `.`, `_`, `:`, or
-`-` to cover a lost response. For 24 hours, a matching retry returns the
+Developer API credentials need the `write` permission. Send an
+`Idempotency-Key` header of 8–128 letters, digits, `.`, `_`, `:`, or `-` to cover
+a lost response. For 24 hours, a matching retry returns the
 original listing response with `Idempotent-Replayed: true`. Changed inputs
 with the same key return `409 idempotency_conflict`.
+
+The live scanner supports Binance crypto instruments. Publishing returns
+`409 live_market_not_supported` for unsupported data markets and
+`409 strategy_not_live_compatible` for a strategy that exceeds live scanning
+limits. Existing non-Binance listings also reject new subscriptions with
+`409 live_market_not_supported`.
+
+For a verified `full` listing, the original completed backtest supplies the
+live configuration. The response `run_config` includes `timeframe`,
+`data_market` (candle source), `market_type` (execution market),
+`position_side`, and `leverage`. A leverage change in a saved portfolio replay
+affects the reported backtest outcome. The live scan keeps the original
+backtest's leverage.
+
+The verified backtest must identify the current strategy version. Rerun the
+backtest before publishing if the API returns HTTP 409
+`backtest_strategy_version_mismatch` or `backtest_runtime_unavailable`.
+`backtest_strategy_artifact_unavailable` means the required strategy version
+could not be read for verification.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -2858,7 +2942,9 @@ default to Compound. To publish for free, send the number `0` in
 `strategy_key` privately maps the listing to the publisher's local strategy.
 Marketplace customers receive the supplied `public_name` as the title. Listing
 titles can repeat across publishers because `listing_id` uniquely identifies
-each listing.
+each listing. The listing's `signal_mode` selects a publication path. For
+orders, use the mode reported on the individual active signal and the rules
+of the corresponding order endpoint.
 
 **Example body:**
 ```json
@@ -2867,7 +2953,7 @@ each listing.
 
 **Response:**
 ```json
-{"ok": true, "data": {"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "status": "active", "listed_coins": ["BTC", "ETH"], "rejected_coins": {}, "monthly_price_credits": 0, "billing_period": "monthly", "signal_mode": "full", "backtest_job_id": "job-123", "backtest_saved_revision": 7, "backtest_result_view": "saved_portfolio", "total_pnl_pct": 356.52, "win_rate_pct": 72, "backtest_metrics": {"total_return_pct": 356.52, "win_rate_pct": 72, "total_trades": 80, "max_drawdown_pct": 18.5, "profit_factor": 1.9, "sharpe_ratio": 1.4, "sortino_ratio": 2.1, "calmar_ratio": 1.8, "expectancy_pct": 0.62, "avg_signals_per_month": 18.4}, "backtest_summary": {"BTC": {"pnl_pct": 12.5, "win_rate": 68.0, "trades": 42}, "ETH": {"pnl_pct": 24.0, "win_rate": 70.0, "trades": 38}}}}
+{"ok": true, "data": {"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "status": "active", "listed_coins": ["BTC", "ETH"], "rejected_coins": {}, "monthly_price_credits": 0, "billing_period": "monthly", "signal_mode": "full", "backtest_job_id": "job-123", "backtest_saved_revision": 7, "backtest_result_view": "saved_portfolio", "run_config": {"timeframe": "4h", "data_market": "spot", "market_type": "futures", "position_side": "long", "leverage": 3}, "total_pnl_pct": 356.52, "win_rate_pct": 72, "backtest_metrics": {"total_return_pct": 356.52, "win_rate_pct": 72, "total_trades": 80, "max_drawdown_pct": 18.5, "profit_factor": 1.9, "sharpe_ratio": 1.4, "sortino_ratio": 2.1, "calmar_ratio": 1.8, "expectancy_pct": 0.62, "avg_signals_per_month": 18.4}, "backtest_summary": {"BTC": {"pnl_pct": 12.5, "win_rate": 68.0, "trades": 42}, "ETH": {"pnl_pct": 24.0, "win_rate": 70.0, "trades": 38}}}}
 ```
 
 **Errors:** 400 invalid strategy, title (`invalid_public_name`), price or coin
