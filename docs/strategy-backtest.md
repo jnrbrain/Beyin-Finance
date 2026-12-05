@@ -98,6 +98,9 @@ listing actions. If the response is interrupted, retry within 24 hours with
 the same key and inputs or check
 [My Listings](endpoints.md#my-listings) for the listing.
 
+My Listings shows each listed coin's latest scan outcome and the latest time
+a signal was written to a subscriber's feed.
+
 ## 5. Subscribe and receive a signal
 
 Switch to a second account with an active license. Open the public
@@ -118,8 +121,9 @@ Inspect `active_coins`, `credits_charged`, and `bindings_created`, then check
 [My Subscriptions](endpoints.md#my-subscriptions) for the saved subscription.
 When the strategy emits a signal, read [Active Signals](endpoints.md#active-signals)
 under the subscriber's credentials. An empty list is a valid result while the
-strategy is waiting for its entry conditions. Placing a trade requires a
-separate order action.
+strategy is waiting for its entry conditions. Use [Signal Detail](endpoints.md#signal-detail)
+to open a notification's `position_key`, including after the signal closes.
+Placing a trade requires a separate order action.
 
 The website's [API demo](https://beyinfinance.com/developers#api-demo) includes
 guided workflows and editable examples from the public operation index. Compare
