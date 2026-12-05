@@ -2803,13 +2803,13 @@ in the JSON body. History is limited to simulated trades.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `listing_id` | string | Yes | |
-| `selected_coins` | string[] | Yes | Must be subset of listed_coins |
+| `selected_coins` | string[] | No | Legacy field. Valid listing coin codes are accepted. The subscription always covers every listed coin. |
 
 **Validations:** Valid license required. Cannot self-subscribe. Plan coin/strategy limits apply.
 
 **Example body:**
 ```json
-{"listing_id": "lst_abc123", "selected_coins": ["BTC", "ETH"]}
+{"listing_id": "lst_abc123"}
 ```
 
 **Response:**
@@ -2817,11 +2817,18 @@ in the JSON body. History is limited to simulated trades.
 {"ok": true, "data": {"subscription_id": "sub_5c9f...", "listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "active_coins": ["BTC", "ETH"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "credits_charged": 2, "next_charge_at": 1786600000, "expires_at": 1786600000, "bindings_created": 2}}
 ```
 
-The subscription ID is deterministic for the authenticated user and listing.
-The subscription is all-or-nothing; a failed request leaves no partial
-subscription.
+Developer API credentials need the `credits` permission, including for a
+free listing. The subscription ID is deterministic for the authenticated user
+and listing. Subscription activation, the first prepaid charge, and one signal
+binding per listed coin are committed together. The prepaid period is 30
+days. Use `next_charge_at` and `expires_at` as Unix timestamps in seconds.
+`signal_price_credits` is the compatibility alias for the monthly price.
+Delivery itself does not spend an additional credit.
 
-**Errors:** 400 invalid coins / coin limit / self-subscribe / listing not active, 402 insufficient credits (`"code": "insufficient_credits"` — your balance is below the listing's `monthly_price_credits`), 403 license expired or active-strategy plan limit, 404 listing not found, **410 listing no longer accepts new subscribers**, 409 duplicate subscription or binding conflict, 503 atomic commit unavailable.
+If the response is lost or a retry returns 409, check
+[My Subscriptions](#my-subscriptions) for the listing and covered coins.
+
+**Errors:** 400 invalid coins / self-subscribe / listing not active, 402 insufficient credits (`"code": "insufficient_credits"` — your balance is below the listing's `monthly_price_credits`), 403 license expired, `plan_coin_limit` or `active_signal_strategy_limit`, 404 listing not found, **410 listing no longer accepts new subscribers**, 409 duplicate subscription or binding conflict, 503 atomic commit unavailable.
 
 ### Unsubscribe
 
@@ -2889,6 +2896,14 @@ records the latest signal written to a subscriber's signal feed.
 For both account lists, return the cursor unchanged to fetch the next result
 page. Malformed cursors and non-integer page sizes return HTTP 400.
 
+### List Signal Strategies
+
+`POST /user?request_type=signal_strategy_list` requires `read`. The response includes `active_count`, `limit`, and `strategies`. Each strategy has an `id`, `source` (`own` or `marketplace`), `name`, `coins`, and `paused`. Marketplace entries include `listing_id`, `owner`, `monthly_price_credits`, `auto_renew`, and `expires_at`. Receiving signals from your own strategy does not spend credits.
+
+### Pause or Resume Signal Strategies
+
+`POST /user?request_type=signal_strategy_set_paused` requires `write`. Send `{"source":"marketplace","id":"sub_5c9f...","paused":true}`. Pausing releases an active signal slot and stops new signal delivery. Paid Marketplace access and renewal follow the subscription's billing state. Resuming may return `403 active_signal_strategy_limit`. Subscribers with insufficient credits receive a reminder within three days of renewal, and a notice if their subscription ends for insufficient credits.
+
 ### Publish Strategy
 
 `POST /user?request_type=marketplace_publish`
@@ -2923,7 +2938,7 @@ could not be read for verification.
 | `strategy_key` | string | Yes | The publisher's stable `strategy_name`, made up of lowercase letters and numbers |
 | `public_name` | string | Yes | Publisher-entered title, 1–64 characters after leading and trailing whitespace is removed. Preserves case, punctuation, and Unicode characters. Line breaks and control characters are invalid. |
 | `description` | string | No | Max 500 chars, no HTML |
-| `monthly_price_credits` | number | Yes | 0 for a free subscription, or 0.1 - 10 for a paid fixed MONTHLY fee in credits (billing is monthly, prepaid) |
+| `monthly_price_credits` | number | Yes | 0 for a free subscription, or 0.1 - 100 for a paid fixed MONTHLY fee in credits (billing is monthly, prepaid) |
 | `signal_mode` | string | No | `"full"` (default) or `"signal_only"` |
 | `requested_coins` | string[] | Yes | Non-empty list of selected result coins to evaluate; the server lists only eligible profitable coins |
 | `backtest_job_id` | string | Required for `full` | Completed full-range Compound backtest. The server verifies its owner, strategy, sizing, range and raw data. |
@@ -2969,7 +2984,7 @@ incomplete, missing, unsupported, too short, unprofitable, or stale.
 |-------|------|----------|-------------|
 | `listing_id` | string | Yes | |
 | `public_name` | string | No | New listing title, using the same rules as [Publish Strategy](#publish-strategy) |
-| `monthly_price_credits` | number | No | 0 for a free subscription, or 0.1 - 10 for a paid monthly fee |
+| `monthly_price_credits` | number | No | 0 for a free subscription, or 0.1 - 100 for a paid monthly fee |
 | `description` | string | No | Max 500 chars, no HTML |
 
 The owner can update an active listing's title to restore the original spelling
@@ -3044,7 +3059,7 @@ The owner can repeat the request to check or finalize closure.
 | `comment` | string | No | Max 500 chars |
 
 :::{note}
-Must have (or had) a subscription to review. One review per user per listing. Cannot review own listing. If a comment is supplied it must be **at least 10 characters** and may **not contain URLs** (`http://`, `https://`, or `www.`); disallowed markup is rejected.
+An active subscription is required to review. One review per user per listing. Cannot review own listing. If a comment is supplied it must be **at least 10 characters** and may **not contain URLs** (`http://`, `https://`, or `www.`); disallowed markup is rejected.
 :::
 
 **Errors:** 400 rating out of range / comment too short / URL in comment / disallowed content, 403 not a subscriber, 404 listing not found, 400 cannot review own listing.

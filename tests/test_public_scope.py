@@ -58,6 +58,8 @@ class PublicReferenceScopeTests(unittest.TestCase):
         "marketplace_listing_detail",
         "marketplace_my_listings",
         "marketplace_my_subscriptions",
+        "signal_strategy_list",
+        "signal_strategy_set_paused",
         "marketplace_publish",
         "marketplace_review",
         "marketplace_subscribe",
