@@ -513,6 +513,9 @@ Requires Binance API keys linked. No body params.
 `funding`) whose balances could not be verified. Treat their empty maps as
 unavailable. An empty map for any other wallet is a verified empty balance.
 
+`data.spot` includes both free and locked balances. When the Spot wallet is
+available, `data.spot_available` contains the free amount per asset.
+
 **Response:**
 ```json
 {
@@ -531,16 +534,18 @@ unavailable. An empty map for any other wallet is a verified empty balance.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `status` | string | No | `"active"` (default) returns open/entered signals; `"closed"` returns closed orders |
+| `status` | string | No | `"active"` (default) includes tracked live entries and open orders. `"closed"` includes closed order and position records as well as closed signal records. |
 | `page_size` | integer | No | Default 25, min 1, max 100 |
 | `last_evaluated_key` | string | No | Opaque cursor returned by the previous page |
 
-Records are ordered newest first. This is Beyin Finance's tracked order history,
-not a complete copy of every order in the Binance account. `order_history_id` is
-the stable account-scoped identifier used by `binance_order_cancel`. Return the
-opaque cursor unchanged; malformed cursors, invalid statuses and non-integer
-page sizes return HTTP 400. Undocumented fields and stored exchange/credential
-payloads are removed from the response.
+Records are ordered newest first and cover activity tracked by Beyin Finance.
+Use [Active Signals](#active-signals) to read signals awaiting review. A closed
+signal can appear in order history even when no exchange order was submitted.
+Use the record type and exchange status when displaying executed orders.
+For a cancellable OCO, pass its account-scoped `order_history_id` and `symbol`
+to [Cancel Binance OCO Order](#cancel-binance-oco-order). Return the opaque
+cursor unchanged. Malformed cursors, invalid statuses and non-integer page
+sizes return HTTP 400.
 
 **Response:**
 ```json
@@ -577,9 +582,9 @@ payloads are removed from the response.
 
 `POST /user?request_type=binance_order_preview`
 
-Uses the same business fields as `binance_order`, but does **not** place an
-exchange order or reserve balance. The API reads current Binance Spot symbol
-filters, rounds quantity to an increment valid for both limit and market legs,
+Developer API credentials need the `read` permission. This read-only preview
+uses the same business fields as `binance_order`. The API reads current Binance
+Spot symbol filters, rounds quantity to an increment valid for both limit and market legs,
 rounds prices to the price tick, validates minimums and checks the linked
 account's available base-asset balance. Placement is supported for **Spot
 long exits only**. A successful preview is not a balance reservation;
@@ -642,9 +647,8 @@ confirmation before calling `binance_order`.
 
 `POST /user?request_type=binance_order`
 
-Accepts Developer API credentials. This operation places a real Spot OCO
-(One-Cancels-Other) exit on Binance for an existing long
-balance. The TP leg is a `LIMIT_MAKER` sell. The SL leg is a `STOP_LOSS`
+Developer API credentials need the `trade` permission. This operation places
+a real Spot OCO (One-Cancels-Other) exit on Binance for an existing long balance. The TP leg is a `LIMIT_MAKER` sell. The SL leg is a `STOP_LOSS`
 market sell: `stop_loss_price` triggers the sale, but the final fill price is
 not guaranteed and may be lower during fast markets. Binance cancels the other
 leg when one leg completes. The implementation uses Binance's current
@@ -673,7 +677,7 @@ Binance may reject signed requests if this address is not included in the key's 
 | `take_profit_price` | string | Yes | TP limit-sell price. Preview normalizes it to the symbol's price tick |
 | `stop_loss_price` | string | Yes | SL market-sell trigger price. It is not a guaranteed execution price |
 | `market_type` | string | No | Must be `"spot"` (default). `"futures"` is rejected with HTTP 403 — futures order placement is prohibited (see note below). |
-| `order_source` | string | Yes | `"signal"` when entering an active Signal + Orders signal; `"independent"` for an order not linked to a signal |
+| `order_source` | string | Yes | `"signal"` to link the exit to an owned, active `signal_orders` signal. `"independent"` for a standalone exit. |
 | `signal_position_key` | string | Conditional | Opaque signal position key required for `order_source=signal`; forbidden for independent orders |
 | `idempotency_key` | string | Yes | 16-128 letters, numbers, `_` or `-`; reuse the same key for retries of the same order |
 
@@ -688,8 +692,8 @@ increments such as `0.05`; the preview rounds to and returns the actual
 - During preview and immediately before a real submission, the API validates
   account balance and order constraints again.
 - The same idempotency key must be reused for retries of the same logical order.
-- For `order_source=signal`, provide the opaque `signal_position_key` returned
-  by the signal endpoint.
+- For `order_source=signal`, pass the `position_key` from [Active Signals](#active-signals)
+  as `signal_position_key`. The order and signal must use the same symbol and market.
 - Spot OCO is an exit for an existing base-asset balance. It does not buy the
   coin or create a short position.
 - The stop-loss is a market sell after its trigger. Price gaps and low liquidity
@@ -775,9 +779,9 @@ duplicate. Refresh `order_history` before taking another action.
 
 `POST /user?request_type=binance_order_cancel`
 
-Accepts Developer API credentials. Cancels a real, active Spot OCO order that
-belongs to the authenticated account. The API verifies the `order_history_id`
-against Beyin Finance's stored order record,
+Developer API credentials need the `trade` permission. Cancels a real, active
+Spot OCO order that belongs to the authenticated account. The API verifies the
+`order_history_id` against Beyin Finance's stored order record,
 checks the current Binance order-list state, and then requests cancellation.
 If a TP or SL leg completes first, the API reports that the order is already
 closed instead of claiming it was cancelled. A timeout is reconciled against
@@ -1450,9 +1454,11 @@ strategy's `signal_mode` decides whether `tp_condition` and `sl_condition` must
 be present. Send name and trading rule changes in separate requests.
 
 :::{warning}
-Rewriting or revising the strategy logic creates a new version and triggers
-AI code regeneration. These modes automatically unsubscribe existing
-Marketplace subscribers of the strategy.
+Rewriting or revising strategy logic creates a new version, starts AI code
+regeneration, sets the strategy to private, and can end Marketplace
+subscriptions immediately. To preserve a buyer's prepaid access, use
+[Unpublish Listing](#unpublish-listing) and wait for closure before changing
+published rules.
 :::
 
 **Example body (rename):**
@@ -1494,11 +1500,16 @@ retained. Use [`strategy_versions`](#get-strategy-versions) to list them and
 
 `POST /user?request_type=strategy_visibility`
 
+Updates legacy strategy visibility metadata. Publish and close Marketplace
+listings with [Publish Strategy](#publish-strategy) and
+[Unpublish Listing](#unpublish-listing), which manage the listing and prepaid
+subscription lifecycle.
+
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `strategy_name` | string | Yes | |
 | `visibility` | string | Yes | `"private"` or `"public"` |
-| `credits_per_signal` | number | Yes* | 0.1-10 (*required for public) — per-signal fee in credits, charged to a subscriber each time they receive a signal from this strategy |
+| `credits_per_signal` | number | No | Legacy registry value. Use `monthly_price_credits` on the listing for Marketplace pricing. |
 | `timeframe` | string | Yes* | (*required for public) e.g. `"4h"` |
 | `coins` | string[] | Yes* | (*required for public) coins to list |
 
@@ -1528,7 +1539,6 @@ Requirements for public: Must have a successful `full_range` backtest. Only coin
 
 **Errors:** 400 no full_range backtest, 400 no coins with positive return, 400 missing required fields for public.
 
-**How fees work:** When a subscriber receives a signal from your public strategy, `credits_per_signal` is deducted from their balance and credited to you (minus platform fee).
 
 ### Get Strategy Versions
 
@@ -1555,7 +1565,10 @@ Each returned version includes `status`: `available` means its strategy code is 
 | `target_version` | number | Yes |
 
 :::{danger}
-Rollback sets visibility to private, resets credits_per_signal to 0, and cancels all marketplace subscriptions.
+Rollback sets strategy visibility to private, clears the legacy registry fee,
+and can end Marketplace subscriptions immediately. Use
+[Unpublish Listing](#unpublish-listing) and wait for closure to preserve prepaid
+access before rolling back a published strategy.
 :::
 
 **Example body:**
@@ -2167,6 +2180,12 @@ the signal timestamp on the signal stream and the execution timestamp on the
 trade stream, falling back to the other timestamp when needed. Start at
 `offset: 0` after changing the sort or direction.
 
+On the first trades page, `first_trade_ts` and `last_trade_ts` report the
+earliest and latest entry times in the complete selected trade history, in
+Unix seconds. They are `null` for a complete history with no timed entries and
+omitted when only a truncated archive is available. New result summaries also
+include these dates when calculated from the complete trade history.
+
 `backtest_history_unavailable` indicates absent archived data.
 `backtest_history_temporarily_unavailable` (HTTP `503`) indicates a read
 failure and can be retried. `incomplete_portfolio_signal_history` indicates
@@ -2414,6 +2433,7 @@ non-integer page sizes return HTTP 400.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `strategy_name` | string or string[] | No | Filter by strategy. Single string or array. Omit for all signals. |
+| `listing_id` | string | No | Filter by exact Marketplace listing ID. Use this when different listings share a title. |
 | `page_size` | integer | No | Default 25, min 1, max 50 |
 | `last_evaluated_key` | string | No | Opaque cursor returned by the previous page |
 
@@ -2427,6 +2447,11 @@ non-integer page sizes return HTTP 400.
 {"strategy_name": ["emacross", "rsibounce"]}
 ```
 
+**Example body (one Marketplace listing):**
+```json
+{"listing_id": "lst_abc123"}
+```
+
 **Example body (all signals):**
 ```json
 {}
@@ -2434,24 +2459,34 @@ non-integer page sizes return HTTP 400.
 
 **Response:**
 ```json
-{"ok": true, "data": {"signals": [{"position_key": "emacross#BTC#1784850000", "coin": "BTC", "strategy_name": "emacross", "owner": "<BEYIN_ID>", "side": "LONG", "signal_mode": "signal_orders", "entry_price": "67234.50", "limit_price": "69500.00", "stop_price": "65800.00", "source": "user", "created_at": 1784850000, "is_active": true, "entry_status": "", "last_entered_at": 0}], "count": 1, "last_evaluated_key": "base64...", "has_more": true}}
+{"ok": true, "data": {"signals": [{"position_key": "emacross#BTC#1784850000", "coin": "BTC", "symbol": "BTCUSDT", "market_type": "spot", "timeframe": "4h", "leverage": "1", "order_id": "AUTO#49ef90a3b61d1a22", "strategy_name": "emacross", "owner": "<BEYIN_ID>", "side": "LONG", "signal_mode": "signal_orders", "entry_price": "67234.50", "limit_price": "69500.00", "stop_price": "65800.00", "source": "user", "created_at": 1784850000, "is_active": true, "entry_status": "", "last_entered_at": 0}], "count": 1, "last_evaluated_key": "base64...", "has_more": true}}
 ```
 
-Return the opaque cursor unchanged. Malformed cursors and non-integer page
-sizes return HTTP 400.
+This read-only account feed requires `read` permission when using a Developer
+API key. Signal prices describe the strategy event. Check `entry_status` and
+[Get Order History](#get-order-history) for exchange activity.
 
-For Marketplace signals, `public_name` and `strategy_name` contain the listing
-title. The filter accepts that title. Treat `position_key` as an opaque signal
-identifier and keep it out of labels.
+Filters are evaluated on each result page. Continue while `has_more` is true,
+even if a filtered page is empty, and return the opaque cursor unchanged.
+Malformed cursors and non-integer page sizes return HTTP 400.
+
+For Marketplace signals, display `public_name` as the listing title. The
+`strategy_name` filter accepts this title, which can be shared by multiple
+publishers. Filter by the returned `listing_id` to identify a specific listing
+across title changes. The response can include `symbol`, `market_type`,
+`data_market`, `timeframe`, `leverage`, and `order_id`. `market_type` is the
+execution market. If `data_market` is present, it identifies the market that
+supplied the candles. A legacy row may omit fields where the original market
+details are unavailable. Use `position_key` as the
+opaque signal identifier and as `signal_position_key` for a supported order action.
 
 ### Preview a Manual Signal Entry
 
 `POST /user?request_type=signal_entry_preview`
 
-Requires a valid app JWT; API-key-only authentication is not accepted. This
-read-only preflight checks the owned active signal, Binance Spot market rules,
-the current Spot price, and available USDT balance. It does not submit an order
-and does not charge credits.
+Use the signed-in app for this read-only preflight. It checks the owned active
+signal, Binance Spot market rules, the current Spot price, and available USDT
+balance. Developer API credentials receive `403 first_party_auth_required`.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
@@ -2476,8 +2511,8 @@ differ from the exchange fill. The balance check includes a 0.2% fee buffer.
 
 `POST /user?request_type=signal_entry_submit`
 
-Requires a valid first-party app JWT. Developer API credentials cannot
-authenticate this operation.
+Use the signed-in app for this operation. Developer API credentials receive
+`403 first_party_auth_required`.
 
 The client must show the preview and obtain a separate explicit user
 confirmation before calling this endpoint. It submits one Spot `BUY MARKET`
@@ -2503,9 +2538,11 @@ across the app and Telegram.
 
 If Binance's response is ambiguous, the server checks by deterministic client
 order ID. If it still cannot resolve the result, it returns HTTP 202 with
-`status: "unknown_checking"`; check Binance order history before retrying. An
-identical completed request replays the saved result. A second entry request
-with a different key is rejected with HTTP 409 `signal_already_entered`.
+`status: "unknown_checking"`. Check the linked Binance account's order history
+before taking another action. Keep the original key and inputs for any retry.
+An identical completed request can replay the saved result while the signal is
+active. A second entry request for the same active signal with a different key
+is rejected with HTTP 409 `signal_already_entered`.
 
 ### Signal History
 
@@ -2523,6 +2560,7 @@ with a different key is rejected with HTTP 409 `signal_already_entered`.
 |-------|------|-------------|
 | `coin` | string | Filter by coin |
 | `strategy_name` | string | Filter by strategy |
+| `listing_id` | string | Filter by exact Marketplace listing ID |
 | `owner` | string | Filter by signal owner |
 
 **Example body:**
@@ -2538,9 +2576,41 @@ with a different key is rejected with HTTP 409 `signal_already_entered`.
 Return the opaque cursor unchanged. Malformed cursors and non-integer page
 sizes return HTTP 400. Filters are evaluated on each result page; clients
 must continue while `has_more` is true even if a filtered page is empty.
-For Marketplace signals, `public_name` and `strategy_name` contain the listing
-title. The filter accepts that title. Treat `closed_key` as an opaque signal
-identifier.
+A closed signal reports the strategy outcome. Use [Get Order History](#get-order-history)
+for tracked exchange orders. For Marketplace signals, display `public_name` as
+the listing title. Set `filters.listing_id` to select the exact listing.
+Market fields follow the active signal format. Treat `closed_key` as an
+opaque signal identifier.
+
+### Signal Detail
+
+`POST /user?request_type=signal_detail`
+
+Read one signal from the authenticated account with a session or a Developer
+API key with `read` permission. Send exactly one opaque identifier.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `position_key` | string | One of the two | Identifier from an active signal or a signal-delivery notification. It also resolves the retained signal after closure. |
+| `closed_key` | string | One of the two | Identifier from a row in Signal History. |
+
+**Example body:**
+```json
+{"position_key": "emacross#BTC#1784850000000"}
+```
+
+**Response after closure:**
+```json
+{"ok": true, "data": {"signal": {"position_key": "emacross#BTC#1784850000000", "closed_key": "1784950000#emacross#BTC#1784850000000#AUTO#49ef90a3b61d1a22", "coin": "BTC", "symbol": "BTCUSDT", "market_type": "spot", "data_market": "spot", "timeframe": "4h", "leverage": "1", "order_id": "AUTO#49ef90a3b61d1a22", "strategy_name": "emacross", "owner": "<BEYIN_ID>", "side": "LONG", "signal_mode": "signal_orders", "entry_price": "67234.50", "limit_price": "69500.00", "stop_price": "65800.00", "exit_price": "69500.00", "result": "GAIN", "close_type": "TARGET", "source": "user", "created_at": 1784850000, "closed_at": 1784950000, "status": "closed", "is_active": false, "entry_status": "", "last_entered_at": 0}}, "timestamp": 1784950001}
+```
+
+`status` is `opened` or `closed`. Closed signals also include `closed_key`,
+`closed_at`, `exit_price`, `result`, and `close_type`. To check actual exchange
+fills, use [Get Order History](#get-order-history).
+
+Invalid keys return HTTP 400 `validation_failed`. A missing signal, a signal
+outside the caller's account, or a signal removed by retention returns HTTP
+404 `signal_not_found`. HTTP 503 `signal_detail_unavailable` can be retried.
 
 ---
 
@@ -2571,9 +2641,10 @@ identity is tracked for audit and entitlement checks.
 `owner` is the publisher's six-character Beyin ID. An invalid legacy ID is
 represented by an empty string.
 
-Send the returned cursor unchanged to fetch the next page. `has_more=false`
-and a null cursor identify the final page. Malformed cursors and non-integer
-page sizes return HTTP 400 instead of silently restarting at page one.
+Continue while `has_more` is true and send `next_cursor` unchanged, even after
+an empty page. Filter matching and listings closed to new subscribers can leave
+a page empty. A null cursor identifies the final page. Malformed cursors return
+HTTP 400. A missing or non-integer `limit` uses the default.
 
 ### Listing Detail
 
@@ -2753,13 +2824,13 @@ in the JSON body. History is limited to simulated trades.
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `listing_id` | string | Yes | |
-| `selected_coins` | string[] | Yes | Must be subset of listed_coins |
+| `selected_coins` | string[] | No | Legacy field. Valid listing coin codes are accepted. The subscription always covers every listed coin. |
 
-**Validations:** Valid license required. Cannot self-subscribe. Plan coin/strategy limits apply.
+**Validations:** An active license, gift, or demo is required. Demo uses Investor limits. The listing exposes `required_plan`. Self-subscription is rejected and plan coin and strategy limits apply.
 
 **Example body:**
 ```json
-{"listing_id": "lst_abc123", "selected_coins": ["BTC", "ETH"]}
+{"listing_id": "lst_abc123"}
 ```
 
 **Response:**
@@ -2767,11 +2838,24 @@ in the JSON body. History is limited to simulated trades.
 {"ok": true, "data": {"subscription_id": "sub_5c9f...", "listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "active_coins": ["BTC", "ETH"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "credits_charged": 2, "next_charge_at": 1786600000, "expires_at": 1786600000, "bindings_created": 2}}
 ```
 
-The subscription ID is deterministic for the authenticated user and listing.
-The subscription is all-or-nothing; a failed request leaves no partial
-subscription.
+Developer API credentials need the `credits` permission, including for a
+free listing. The subscription ID is deterministic for the authenticated user
+and listing. Subscription activation, the first prepaid charge, and one signal
+binding per listed coin are committed together. The prepaid period is 30
+days. Use `next_charge_at` and `expires_at` as Unix timestamps in seconds.
+`signal_price_credits` is the compatibility alias for the monthly price.
+Delivery itself does not spend an additional credit.
 
-**Errors:** 400 invalid coins / coin limit / self-subscribe / listing not active, 402 insufficient credits (`"code": "insufficient_credits"` — your balance is below the listing's `monthly_price_credits`), 403 license expired or active-strategy plan limit, 404 listing not found, **410 listing no longer accepts new subscribers**, 409 duplicate subscription or binding conflict, 503 atomic commit unavailable.
+If the subscriber turned off renewal and still has time left in the prepaid
+period, the same request turns renewal back on when the listing terms match.
+This returns `auto_renew: true` and `credits_charged: 0`. A subscriber whose
+license expires can use the prepaid period through `expires_at`. Renewal
+requires valid access.
+
+If the response is lost or a retry returns 409, check
+[My Subscriptions](#my-subscriptions) for the listing and covered coins.
+
+**Errors:** 400 invalid coins / self-subscribe / listing not active, 402 `insufficient_credits`, 403 `marketplace_license_required`, `plan_coin_limit` or `active_signal_strategy_limit`, 404 listing not found, 409 duplicate subscription, binding conflict, or `subscription_terms_changed`, 410 listing no longer accepts new subscribers, 503 atomic commit unavailable. The `plan_coin_limit` error includes `required_plan` and `required_coins`.
 
 ### Unsubscribe
 
@@ -2801,12 +2885,26 @@ The subscription remains active, and its bindings remain usable until
 
 **Response:**
 ```json
-{"ok": true, "data": {"listings": [{"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "local_strategy_name": "emacross", "status": "active", "signal_mode": "full", "market_type": "spot", "asset_class": "crypto", "provider": "binance", "exchange": "binance", "data_source": "binance", "trading_enabled": true, "timeframe": "4h", "listed_coins": ["BTC"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "subscriber_count": 5, "total_signals_delivered": 42, "total_credits_earned": 100.0, "total_pnl_pct": 12.5, "win_rate_pct": 68.0, "created_at": 1784000000}], "last_evaluated_key": "base64...", "has_more": true}}
+{"ok": true, "data": {"listings": [{"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "local_strategy_name": "emacross", "status": "active", "accepting_subscribers": true, "signal_mode": "full", "market_type": "spot", "asset_class": "crypto", "provider": "binance", "exchange": "binance", "data_source": "binance", "trading_enabled": true, "timeframe": "4h", "listed_coins": ["BTC"], "coin_scan_status": {"BTC": {"last_scanned_at": 1784950300, "last_delivered_at": 1784950000, "status": "no_signal", "reason": "no_signal"}}, "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "subscriber_count": 5, "total_signals_delivered": 42, "total_credits_earned": 100.0, "total_pnl_pct": 12.5, "win_rate_pct": 68.0, "created_at": 1784000000}], "last_evaluated_key": "base64...", "has_more": true}}
 ```
 
 `local_strategy_name` is returned only by this authenticated owner-scoped
 endpoint to map a listing back to the publisher's local strategy. Display
 the listing's `public_name`.
+
+`coin_scan_status` is an object keyed by listed coin. A coin can be absent until
+its first scan. Both timestamps use Unix seconds and can be `null`.
+`last_scanned_at` reflects the latest recorded outcome. Identical outcomes
+update that timestamp at most once every five minutes. `last_delivered_at`
+records the latest signal written to a subscriber's signal feed.
+
+| `status` | Possible `reason` |
+|----------|-------------------|
+| `delivered` | `null` |
+| `no_signal` | `no_signal` |
+| `skipped` | `live_candle_limit`, `no_active_subscription`, `direction_filtered`, `cooldown`, `duplicate_signal` |
+| `error` | `scan_failed`, `strategy_unavailable`, `data_unavailable` |
+| `null` | `null` when only a delivery timestamp is available |
 
 ### My Subscriptions
 
@@ -2825,21 +2923,49 @@ the listing's `public_name`.
 For both account lists, return the cursor unchanged to fetch the next result
 page. Malformed cursors and non-integer page sizes return HTTP 400.
 
+### List Signal Strategies
+
+`POST /user?request_type=signal_strategy_list` requires `read`. The response includes `active_count`, `limit`, and `strategies`. Each strategy has an `id`, `source` (`own` or `marketplace`), `name`, `coins`, and `paused`. Marketplace entries include `listing_id`, `owner`, `monthly_price_credits`, `auto_renew`, and `expires_at`. Receiving signals from your own strategy does not spend credits.
+
+### Pause or Resume Signal Strategies
+
+`POST /user?request_type=signal_strategy_set_paused` requires `write`. Send `{"source":"marketplace","id":"sub_5c9f...","paused":true}`. Pausing releases an active signal slot and stops new signal delivery. Paid Marketplace access and renewal follow the subscription's billing state. Resuming may return `403 active_signal_strategy_limit`. Subscribers with insufficient credits receive a reminder within three days of renewal, and a notice if their subscription ends for insufficient credits.
+
 ### Publish Strategy
 
 `POST /user?request_type=marketplace_publish`
 
-Send an `Idempotency-Key` header of 8–128 letters, digits, `.`, `_`, `:`, or
-`-` to cover a lost response. For 24 hours, a matching retry returns the
+Developer API credentials need the `write` permission. Send an
+`Idempotency-Key` header of 8–128 letters, digits, `.`, `_`, `:`, or `-` to cover
+a lost response. For 24 hours, a matching retry returns the
 original listing response with `Idempotent-Replayed: true`. Changed inputs
 with the same key return `409 idempotency_conflict`.
+
+The live scanner supports Binance crypto instruments. Publishing returns
+`409 live_market_not_supported` for unsupported data markets and
+`409 strategy_not_live_compatible` for a strategy that exceeds live scanning
+limits. Existing non-Binance listings also reject new subscriptions with
+`409 live_market_not_supported`.
+
+For a verified `full` listing, the original completed backtest supplies the
+live configuration. The response `run_config` includes `timeframe`,
+`data_market` (candle source), `market_type` (execution market),
+`position_side`, and `leverage`. A leverage change in a saved portfolio replay
+affects the reported backtest outcome. The live scan keeps the original
+backtest's leverage.
+
+The verified backtest must identify the current strategy version. Rerun the
+backtest before publishing if the API returns HTTP 409
+`backtest_strategy_version_mismatch` or `backtest_runtime_unavailable`.
+`backtest_strategy_artifact_unavailable` means the required strategy version
+could not be read for verification.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `strategy_key` | string | Yes | The publisher's stable `strategy_name`, made up of lowercase letters and numbers |
 | `public_name` | string | Yes | Publisher-entered title, 1–64 characters after leading and trailing whitespace is removed. Preserves case, punctuation, and Unicode characters. Line breaks and control characters are invalid. |
 | `description` | string | No | Max 500 chars, no HTML |
-| `monthly_price_credits` | number | Yes | 0 for a free subscription, or 0.1 - 10 for a paid fixed MONTHLY fee in credits (billing is monthly, prepaid) |
+| `monthly_price_credits` | number | Yes | 0 for a free subscription, or 0.1 - 100 for a paid fixed MONTHLY fee in credits (billing is monthly, prepaid) |
 | `signal_mode` | string | No | `"full"` (default) or `"signal_only"` |
 | `requested_coins` | string[] | Yes | Non-empty list of selected result coins to evaluate; the server lists only eligible profitable coins |
 | `backtest_job_id` | string | Required for `full` | Completed full-range Compound backtest. The server verifies its owner, strategy, sizing, range and raw data. |
@@ -2858,7 +2984,9 @@ default to Compound. To publish for free, send the number `0` in
 `strategy_key` privately maps the listing to the publisher's local strategy.
 Marketplace customers receive the supplied `public_name` as the title. Listing
 titles can repeat across publishers because `listing_id` uniquely identifies
-each listing.
+each listing. The listing's `signal_mode` selects a publication path. For
+orders, use the mode reported on the individual active signal and the rules
+of the corresponding order endpoint.
 
 **Example body:**
 ```json
@@ -2867,7 +2995,7 @@ each listing.
 
 **Response:**
 ```json
-{"ok": true, "data": {"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "status": "active", "listed_coins": ["BTC", "ETH"], "rejected_coins": {}, "monthly_price_credits": 0, "billing_period": "monthly", "signal_mode": "full", "backtest_job_id": "job-123", "backtest_saved_revision": 7, "backtest_result_view": "saved_portfolio", "total_pnl_pct": 356.52, "win_rate_pct": 72, "backtest_metrics": {"total_return_pct": 356.52, "win_rate_pct": 72, "total_trades": 80, "max_drawdown_pct": 18.5, "profit_factor": 1.9, "sharpe_ratio": 1.4, "sortino_ratio": 2.1, "calmar_ratio": 1.8, "expectancy_pct": 0.62, "avg_signals_per_month": 18.4}, "backtest_summary": {"BTC": {"pnl_pct": 12.5, "win_rate": 68.0, "trades": 42}, "ETH": {"pnl_pct": 24.0, "win_rate": 70.0, "trades": 38}}}}
+{"ok": true, "data": {"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "status": "active", "listed_coins": ["BTC", "ETH"], "rejected_coins": {}, "monthly_price_credits": 0, "billing_period": "monthly", "signal_mode": "full", "backtest_job_id": "job-123", "backtest_saved_revision": 7, "backtest_result_view": "saved_portfolio", "run_config": {"timeframe": "4h", "data_market": "spot", "market_type": "futures", "position_side": "long", "leverage": 3}, "total_pnl_pct": 356.52, "win_rate_pct": 72, "backtest_metrics": {"total_return_pct": 356.52, "win_rate_pct": 72, "total_trades": 80, "max_drawdown_pct": 18.5, "profit_factor": 1.9, "sharpe_ratio": 1.4, "sortino_ratio": 2.1, "calmar_ratio": 1.8, "expectancy_pct": 0.62, "avg_signals_per_month": 18.4}, "backtest_summary": {"BTC": {"pnl_pct": 12.5, "win_rate": 68.0, "trades": 42}, "ETH": {"pnl_pct": 24.0, "win_rate": 70.0, "trades": 38}}}}
 ```
 
 **Errors:** 400 invalid strategy, title (`invalid_public_name`), price or coin
@@ -2883,7 +3011,7 @@ incomplete, missing, unsupported, too short, unprofitable, or stale.
 |-------|------|----------|-------------|
 | `listing_id` | string | Yes | |
 | `public_name` | string | No | New listing title, using the same rules as [Publish Strategy](#publish-strategy) |
-| `monthly_price_credits` | number | No | 0 for a free subscription, or 0.1 - 10 for a paid monthly fee |
+| `monthly_price_credits` | number | No | 0 for a free subscription, or 0.1 - 100 for a paid monthly fee |
 | `description` | string | No | Max 500 chars, no HTML |
 
 The owner can update an active listing's title to restore the original spelling
@@ -2958,7 +3086,7 @@ The owner can repeat the request to check or finalize closure.
 | `comment` | string | No | Max 500 chars |
 
 :::{note}
-Must have (or had) a subscription to review. One review per user per listing. Cannot review own listing. If a comment is supplied it must be **at least 10 characters** and may **not contain URLs** (`http://`, `https://`, or `www.`); disallowed markup is rejected.
+An active subscription is required to review. One review per user per listing. Cannot review own listing. If a comment is supplied it must be **at least 10 characters** and may **not contain URLs** (`http://`, `https://`, or `www.`); disallowed markup is rejected.
 :::
 
 **Errors:** 400 rating out of range / comment too short / URL in comment / disallowed content, 403 not a subscriber, 404 listing not found, 400 cannot review own listing.

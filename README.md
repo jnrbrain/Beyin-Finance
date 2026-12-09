@@ -4,8 +4,9 @@ Public API documentation for [Beyin Finance](https://beyinfinance.com) trading p
 
 Start with the [Quickstart](docs/quickstart.md). The
 [strategy, backtest, and publishing guide](docs/strategy-backtest.md) covers
-progress and recovery. See [Troubleshooting](docs/troubleshooting.md) for
-authentication errors, rate limits, and uncertain request outcomes.
+progress, recovery, signal delivery, and order review. See
+[Troubleshooting](docs/troubleshooting.md) for authentication errors, rate
+limits, and uncertain request outcomes.
 
 ## Endpoints
 

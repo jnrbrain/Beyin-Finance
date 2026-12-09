@@ -98,6 +98,9 @@ listing actions. If the response is interrupted, retry within 24 hours with
 the same key and inputs or check
 [My Listings](endpoints.md#my-listings) for the listing.
 
+My Listings shows each listed coin's latest scan outcome and the latest time
+a signal was written to a subscriber's feed.
+
 ## 5. Subscribe and receive a signal
 
 Switch to a second account with an active license. Open the public
@@ -118,8 +121,41 @@ Inspect `active_coins`, `credits_charged`, and `bindings_created`, then check
 [My Subscriptions](endpoints.md#my-subscriptions) for the saved subscription.
 When the strategy emits a signal, read [Active Signals](endpoints.md#active-signals)
 under the subscriber's credentials. An empty list is a valid result while the
-strategy is waiting for its entry conditions. Placing a trade requires a
-separate order action.
+strategy is waiting for its entry conditions. Pass `last_evaluated_key` back
+unchanged while `has_more` is true, including after an empty filtered page.
+Use [Signal History](endpoints.md#signal-history) for closed signals.
+Use [Signal Detail](endpoints.md#signal-detail) to open one signal directly
+from a notification's `position_key`, including after the signal closes.
+
+Use the listing title for display and keep `listing_id`, `subscription_id`,
+and the signal's `position_key` for their respective actions. Delivery follows
+the selected coins and the prepaid period. [Unsubscribe](endpoints.md#unsubscribe)
+turns off renewal while access continues until `expires_at`. If the subscribe
+response is interrupted, check My Subscriptions before retrying.
+
+## 6. Review a signal and manage any live order
+
+The signal feed shows entry and exit levels from the strategy. Review the
+account's tracked exchange activity in [Get Order History](endpoints.md#get-order-history).
+A closed signal and a completed exchange order are separate records.
+
+- **Market entry in the app.** The signed-in app can preview a Binance Spot
+  long entry and submit it after confirmation. Use the current quote and
+  quantity estimate from [Preview a Manual Signal Entry](endpoints.md#preview-a-manual-signal-entry).
+  [Submit a Manually Approved Signal Entry](endpoints.md#submit-a-manually-approved-signal-entry)
+  places the market buy. Any exit requires separate confirmation. These
+  entry operations require the app session.
+- **OCO exit for an existing Spot holding.** Preview the exit with
+  [Preview Binance OCO Order](endpoints.md#preview-binance-oco-order) and show
+  the returned quantity and TP/SL prices. After explicit confirmation,
+  [Place Binance OCO Order](endpoints.md#place-binance-oco-order) submits the
+  exit. A linked exit uses `order_source: "signal"` and sends the active
+  signal's `position_key` as `signal_position_key`. The signal must use
+  `signal_orders`. For a standalone exit use `order_source: "independent"`.
+  A Developer API key needs `trade` to place or cancel an OCO.
+- **Pending response.** Keep the same order idempotency key and check tracked
+  orders and the linked exchange when the outcome is uncertain. Wait for
+  reconciliation before making a new request for the same order.
 
 The website's [API demo](https://beyinfinance.com/developers#api-demo) includes
 guided workflows and editable examples from the public operation index. Compare
