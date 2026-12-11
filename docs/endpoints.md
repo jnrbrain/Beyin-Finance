@@ -1498,7 +1498,7 @@ retained. Use [`strategy_versions`](#get-strategy-versions) to list them and
 |-------|------|----------|-------------|
 | `strategy_name` | string | Yes | |
 | `visibility` | string | Yes | `"private"` or `"public"` |
-| `credits_per_signal` | number | Yes* | 0.1-10 (*required for public) — per-signal fee in credits, charged to a subscriber each time they receive a signal from this strategy |
+| `credits_per_signal` | number | Yes* | Legacy strategy visibility value (*required for public visibility). See [Publish Strategy](#publish-strategy) for Marketplace pricing. |
 | `timeframe` | string | Yes* | (*required for public) e.g. `"4h"` |
 | `coins` | string[] | Yes* | (*required for public) coins to list |
 
@@ -1528,7 +1528,7 @@ Requirements for public: Must have a successful `full_range` backtest. Only coin
 
 **Errors:** 400 no full_range backtest, 400 no coins with positive return, 400 missing required fields for public.
 
-**How fees work:** When a subscriber receives a signal from your public strategy, `credits_per_signal` is deducted from their balance and credited to you (minus platform fee).
+Marketplace subscriptions use the listing's `monthly_price_credits` for each prepaid 30-day period. Signal delivery uses the active subscription and adds no per-signal charge. See [Subscribe to a Listing](#subscribe) for the billing flow.
 
 ### Get Strategy Versions
 
