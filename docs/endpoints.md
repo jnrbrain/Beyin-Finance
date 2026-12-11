@@ -1498,7 +1498,7 @@ retained. Use [`strategy_versions`](#get-strategy-versions) to list them and
 |-------|------|----------|-------------|
 | `strategy_name` | string | Yes | |
 | `visibility` | string | Yes | `"private"` or `"public"` |
-| `credits_per_signal` | number | Yes* | Legacy strategy visibility value (*required for public visibility). See [Publish Strategy](#publish-strategy) for Marketplace pricing. |
+| `credits_per_signal` | number | No | Legacy strategy visibility value. Defaults to `0` when omitted. See [Publish Strategy](#publish-strategy) for Marketplace pricing. |
 | `timeframe` | string | Yes* | (*required for public) e.g. `"4h"` |
 | `coins` | string[] | Yes* | (*required for public) coins to list |
 
