@@ -583,6 +583,8 @@ payloads are removed from the response.
 
 `POST /user?request_type=binance_order_preview`
 
+Developer API credentials need the `read` permission.
+
 Uses the same business fields as `binance_order`, but does **not** place an
 exchange order or reserve balance. The API reads current Binance Spot symbol
 filters, rounds quantity to an increment valid for both limit and market legs,
@@ -648,7 +650,7 @@ confirmation before calling `binance_order`.
 
 `POST /user?request_type=binance_order`
 
-Accepts Developer API credentials. This operation places a real Spot OCO
+Developer API credentials need the `trade` permission. This operation places a real Spot OCO
 (One-Cancels-Other) exit on Binance for an existing long
 balance. The TP leg is a `LIMIT_MAKER` sell. The SL leg is a `STOP_LOSS`
 market sell: `stop_loss_price` triggers the sale, but the final fill price is
@@ -781,7 +783,7 @@ duplicate. Refresh `order_history` before taking another action.
 
 `POST /user?request_type=binance_order_cancel`
 
-Accepts Developer API credentials. Cancels a real, active Spot OCO order that
+Developer API credentials need the `trade` permission. Cancels a real, active Spot OCO order that
 belongs to the authenticated account. The API verifies the `order_history_id`
 against Beyin Finance's stored order record,
 checks the current Binance order-list state, and then requests cancellation.
