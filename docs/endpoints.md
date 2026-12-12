@@ -2167,6 +2167,13 @@ the signal timestamp on the signal stream and the execution timestamp on the
 trade stream, falling back to the other timestamp when needed. Start at
 `offset: 0` after changing the sort or direction.
 
+The first trades page (`stream: "trades"`, `offset: 0`) includes
+`first_trade_ts` and `last_trade_ts` when the complete selected trade history
+is available. They report the earliest and latest entered trade times in Unix
+seconds across the selection, including rows beyond the current page. Both are
+`null` when the complete selection has no timed entries. Later pages, signal
+streams, and known truncated archives omit these fields.
+
 `backtest_history_unavailable` indicates absent archived data.
 `backtest_history_temporarily_unavailable` (HTTP `503`) indicates a read
 failure and can be retried. `incomplete_portfolio_signal_history` indicates
