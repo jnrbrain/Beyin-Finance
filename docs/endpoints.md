@@ -513,12 +513,18 @@ Requires Binance API keys linked. No body params.
 `funding`) whose balances could not be verified. Treat their empty maps as
 unavailable. An empty map for any other wallet is a verified empty balance.
 
+`data.spot` totals free and locked balances. When the Spot wallet is verified,
+`data.spot_available` maps assets to their positive free balances. An empty map
+means there are no positive free balances. The field is omitted when Spot
+balances could not be verified.
+
 **Response:**
 ```json
 {
   "ok": true,
   "data": {
     "spot": {"BTC": 0.001, "USDT": 250.0},
+    "spot_available": {"BTC": 0.001, "USDT": 200.0},
     "futures": {"USDT": 100.0},
     "funding": {"USDT": 50.0}
   }
