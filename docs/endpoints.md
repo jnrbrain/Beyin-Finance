@@ -2881,6 +2881,15 @@ exit. A coin chart compounds only accepted portfolio entries for that coin
 from the same USD 100 baseline. Completed entries include `holding_seconds`
 and can include `stop_price` and `target_price`.
 
+Portfolio rows and chart anchors can include `balance_impact_pct`. This
+is the signed percentage change in simulated equity when a position
+closes. A 10% return on a position using half of an unchanged portfolio
+adds 5% to the portfolio. Other open positions can change the effective
+share. Use the returned impact instead of dividing the trade return by
+the slot count. Coin-specific projections, skipped signals and open
+positions omit this field. The field can also be absent when historical
+balances are unavailable.
+
 The default trade view orders rows from earliest to latest exit. Use `offset + rows.length` to
 request the next page when `has_more` is true. Trade timestamps use Unix
 seconds. `anchor_index` identifies the nearest trade when a chart position
@@ -2988,18 +2997,28 @@ The subscription remains active, and its bindings remain usable until
 endpoint to map a listing back to the publisher's local strategy. Display
 the listing's `public_name`.
 
+Each listing includes its published slot count in `divide`. The owner
+projection includes `delete_protected` and `delete_protection_reason`.
+A protected listing can be published (`published`), awaiting the end of
+prepaid access (`prepaid`), or have subscription or signal history
+(`subscription_history` or `signal_history`). An empty reason still
+requires a final ownership and history check before deletion. Scans
+without signals and historical backtest trades do not count as live
+signal activity.
+
 `coin_scan_status` is an object keyed by listed coin. A coin can be absent until
 its first scan. Both timestamps use Unix seconds and can be `null`.
 `last_scanned_at` reflects the latest recorded outcome. Identical outcomes
 update that timestamp at most once every five minutes. `last_delivered_at`
-records the latest signal written to a subscriber's signal feed.
+records when the notification queue accepted a subscriber alert. Device delivery is tracked separately.
 
 | `status` | Possible `reason` |
 |----------|-------------------|
 | `delivered` | `null` |
 | `no_signal` | `no_signal` |
-| `skipped` | `live_candle_limit`, `no_active_subscription`, `direction_filtered`, `cooldown`, `duplicate_signal` |
-| `error` | `scan_failed`, `strategy_unavailable`, `data_unavailable` |
+| `opened` | `portfolio_entered` |
+| `skipped` | `live_candle_limit`, `no_active_subscription`, `direction_filtered`, `cooldown`, `duplicate_signal`, `publisher_plan_required`, `coin_busy`, `no_slot`, `signal_only` |
+| `error` | `scan_failed`, `strategy_unavailable`, `data_unavailable`, `notification_failed` |
 | `null` | `null` when only a delivery timestamp is available |
 
 ### My Subscriptions
