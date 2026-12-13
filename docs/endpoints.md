@@ -374,7 +374,8 @@ No body required.
         "display_name": "EMA Trend Takibi",
         "status": "active",
         "candle_count": 32,
-        "direction_agnostic": true,
+        "direction_mode": "only_long",
+        "direction_agnostic": false,
         "signal_mode": "signal_orders",
         "version": 1,
         "visibility": "private"
@@ -1268,11 +1269,17 @@ and web clients generate this header automatically. Reusing the same key with
 the same body returns the existing generation attempt without another charge;
 reusing it with different inputs returns `409 idempotency_conflict`.
 
-A strategy is **direction-agnostic** and **timeframe-agnostic**: it captures
-only the trading logic. The market (spot/futures), side (long/short), leverage
-and timeframe are chosen later, at [backtest](#backtest) time, so one
-strategy can be evaluated in different run configurations without
-regenerating.
+The generator derives `direction_mode` from the entry rules. Describe the
+long and short triggers separately when both directions are intended.
+Take-profit and stop-loss rules describe exits. They do not add entry
+directions. Read the completed version's tag from the account summary or
+strategy details. Older versions may have an empty or missing tag.
+
+| `direction_mode` | Spot backtest | Futures backtest |
+|---|---|---|
+| `only_long` | Long entries | Long entries |
+| `only_short` | Estimate and launch return HTTP 400 with `spot_short_only` | Short entries |
+| `both_sides` | Long entries only. The estimate includes `strategy.direction_warning` set to `spot_long_entries_only`. | Both entry directions |
 
 #### Strategy fields
 
@@ -1281,11 +1288,13 @@ regenerating.
 | `strategy_name` | string | Yes | Stable strategy identifier. Unique only within the authenticated user's account; lowercase alphanumeric, no spaces, min 4 chars, max 20 chars, at least 1 letter (`^[a-z0-9]+$`) |
 | `signal_mode` | string | Yes | `"signal_orders"` (entry + managed exit) or `"signal_only"` (entry signal only, no TP/SL) |
 | `entry_condition` | string | Yes | Entry condition in natural language (max 5000 chars) |
+| `market_type` | string | No | Personal signal market, `spot` (default, 1×) or `futures` (3×) |
 | `tp_condition` | string | `signal_orders` only | Take-profit / exit condition: a percentage-based rule or dynamic candle-window rule (max 2000 chars) |
 | `sl_condition` | string | `signal_orders` only | Stop-loss / exit condition: a percentage-based rule or dynamic candle-window rule (max 2000 chars) |
 
-`signal_only` strategies use only the first three fields; the two exit
-condition fields are not used for that mode.
+`signal_only` strategies omit both exit conditions. The optional personal
+signal market defaults to Spot, which skips short signals. Choose Futures
+to receive short signals. A backtest can use a different execution market.
 
 The live API currently supports one order-strategy model: a single entry with
 one take-profit condition and one stop-loss condition. Each condition can be a
@@ -1368,7 +1377,8 @@ subsequent strategy and backtest requests.
     "status": "active",
     "version": 3,
     "signal_mode": "signal_orders",
-    "direction_agnostic": true,
+    "direction_mode": "only_long",
+    "direction_agnostic": false,
     "entry_condition": "EMA 12 crosses above EMA 26",
     "tp_condition": "Price reaches +5%",
     "sl_condition": "Price drops -3%",
@@ -1665,9 +1675,12 @@ but new integrations should use only `symbol` or `symbols`. Some older response
 shapes still contain `coin`/`coins` for client compatibility; these are output
 labels, not alternate request parameters.
 
-**Execution market and direction:** First-party clients choose Spot or Futures
-before instrument selection and send `market_type`/`position_side`. They start
-futures simulations at 1x; users can adjust leverage from the result screen by
+**Execution market and direction**
+
+Send `market_type` to select Spot or Futures. Tagged strategies use the
+stored entry directions even if a caller supplies `side` or `position_side`.
+First-party clients start futures simulations at 1x. Users can adjust
+leverage from the result screen by
 replaying the saved positions. Direct API callers may still supply `leverage` on
 launch for backwards compatibility. `market` remains the **dataset** namespace
 (which candles to read), separate from `market_type` (spot vs futures execution).
@@ -1787,7 +1800,7 @@ directly.
 | `start_ts` / `end_ts` | number | Required | Start and end Unix timestamps |
 | `market_type` | string | `spot` | `spot` or `futures` execution model; spot is long-only and 1x |
 | `leverage` | number | `1` in first-party clients | API clients may set 1–125 for futures. First-party clients adjust leverage on the result screen; spot forces 1x. |
-| `position_side` | string | `long` | `long` or `short`; spot forces `long`; alias `side` |
+| `position_side` | string | Omit | Only for older untagged strategies without a fixed direction. Accepts `long` or `short` on Futures. Alias `side`. |
 | `commission_model` | string | Derived from market | For crypto, the server applies 0.2% on Spot and 0.07% on Futures; it normalizes a mismatched Binance profile to the selected execution market. Non-crypto data uses `other`. `other` accepts the supplied 0–0.3 `commission` and is not Marketplace eligible. |
 | `commission` | number | `0.2` | Custom round-trip commission percentage used only with `commission_model=other`; fixed Binance profiles ignore this field. |
 | `position_pct` | number | `100` | Percent of the current simulated balance committed to each single-run trade; it directly changes the equity curve and final balance |
@@ -2950,7 +2963,9 @@ limits. Existing non-Binance listings also reject new subscriptions with
 For a verified `full` listing, the original completed backtest supplies the
 live configuration. The response `run_config` includes `timeframe`,
 `data_market` (candle source), `market_type` (execution market),
-`position_side`, and `leverage`. A leverage change in a saved portfolio replay
+`position_side`, and `leverage`. A verified two-way Futures strategy uses
+`position_side` equal to `both`. Spot listings use `long`.
+A leverage change in a saved portfolio replay
 affects the reported backtest outcome. The live scan keeps the original
 backtest's leverage.
 
