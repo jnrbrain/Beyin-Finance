@@ -1299,8 +1299,8 @@ to receive short signals. A backtest can use a different execution market.
 The live API currently supports one order-strategy model: a single entry with
 one take-profit condition and one stop-loss condition. Each condition can be a
 percentage-based rule or a dynamic rule derived from the candle window supplied
-by the runtime. Strategies receive one chronological candle list in both live
-and M1-backtest evaluation: `candles[-1]` is the newest forming target-timeframe
+by the runtime. Strategies receive one chronological candle list per interval in live
+scans and M1 backtests. In each list `candles[-1]` is the newest forming target-timeframe
 bar, and `candles[-2]` is the latest fully closed bar. A user-requested
 close-confirmed trigger is evaluated on `[-2]`, with the eligible entry price
 read from `[-1].close`; intrabar triggers may use `[-1]`.
@@ -1397,12 +1397,13 @@ subsequent strategy and backtest requests.
 }
 ```
 
-`live_compatible` is false and `capability_tags` contains `LIVE_CANDLE_LIMIT`
-when the strategy requires more than the live Signal Engine's 1,000-candle
-window. Such a strategy can remain available for backtesting, but live signal
-scanning reports that tag and the required/maximum candle counts instead of
-silently truncating its input.
-Backtesting has no fixed 5,000-target-candle lookback ceiling. Before a launch,
+New and revised strategies support **up to 1,000 candles per interval**,
+including the forming candle. Two windows of 800 candles each fit the limit.
+If any window needs more than 1,000 candles, generation fails with
+`reason_code` set to `LIVE_CANDLE_LIMIT`. Existing versions marked
+`live_compatible=false` may still be eligible for backtests. For those older
+versions, backtesting has no fixed 5,000-target-candle lookback ceiling.
+Before a launch,
 the API estimates the largest 1-minute source workload for the selected
 timeframe, strategy lookback, data range, and maximum holding period. Requests
 that exceed the safe execution budget return HTTP 422 with
@@ -1422,8 +1423,24 @@ operation as the app and web. The generator requires the model to include the
 capability marker; after three missing/invalid markers it fails safely as
 `AMBIGUOUS` rather than reporting unsupported code as exact.
 
-`timeframe` is present only if one was chosen; it is otherwise omitted because a
-strategy is timeframe-agnostic.
+After generation, read `timeframe_mode` from the strategy details. The server
+derives it from the strategy inputs. For `single_timeframe`, choose one interval
+at backtest time. A strategy without a preferred interval may have an empty
+`timeframes` list. For `multi_timeframe`, the intervals are ordered from
+shortest to longest. For example, a 15-minute entry with an hourly filter
+can return the following fields.
+
+```json
+{"timeframe_mode":"multi_timeframe","timeframes":["15m","1h"],"candle_counts":{"15m":120,"1h":60},"timeframe":"15m"}
+```
+
+Use the first interval for `timeframe` in estimates and launches. Supplying a
+different interval returns `400 strategy_timeframe_mismatch`. The server
+builds every window from the same 1-minute history. You can create and
+backtest multi-timeframe strategies under the usual credit and runtime limits.
+Personal live signals and Marketplace publication require the strategy owner
+to have an active Pro or Investor plan. Existing single-list strategies
+continue to use a single interval.
 
 **Errors:** 400 missing strategy name, 404 not found. Strategies are looked up
 scoped to the authenticated owner, so a strategy you do not own is reported as
@@ -1709,7 +1726,7 @@ same amount that launch will reserve.
 rebuilt from chronological 1-minute OHLCV data: open is the first source open,
 high/low are the source extremes, close is the latest source close, and volume
 is summed. On each available 1-minute close boundary, the engine updates the
-forming requested-timeframe candle and evaluates the strategy. When a target
+forming candle for each requested interval and evaluates the strategy once all windows are ready. When a target
 bar completes, it is exposed at `[-2]` and a new `[-1]` boundary-price stub is
 available immediately; close-confirmed strategies can therefore enter at that
 boundary without waiting for another 1-minute update. Intrabar strategies still
@@ -2942,7 +2959,7 @@ page. Malformed cursors and non-integer page sizes return HTTP 400.
 
 ### Pause or Resume Signal Strategies
 
-`POST /user?request_type=signal_strategy_set_paused` requires `write`. Send `{"source":"marketplace","id":"sub_5c9f...","paused":true}`. Pausing releases an active signal slot and stops new signal delivery. Paid Marketplace access and renewal follow the subscription's billing state. Resuming may return `403 active_signal_strategy_limit`. Subscribers with insufficient credits receive a reminder within three days of renewal, and a notice if their subscription ends for insufficient credits.
+`POST /user?request_type=signal_strategy_set_paused` requires `write`. Send `{"source":"marketplace","id":"sub_5c9f...","paused":true}`. Pausing releases an active signal slot and stops new signal delivery. Paid Marketplace access and renewal follow the subscription's billing state. Resuming may return `403 active_signal_strategy_limit`. Resuming your own multi-timeframe signals without an active Pro or Investor plan returns `403 multi_timeframe_plan_required`. Subscribers with insufficient credits receive a reminder within three days of renewal, and a notice if their subscription ends for insufficient credits.
 
 ### Publish Strategy
 
@@ -2953,6 +2970,11 @@ Developer API credentials need the `write` permission. Send an
 a lost response. For 24 hours, a matching retry returns the
 original listing response with `Idempotent-Replayed: true`. Changed inputs
 with the same key return `409 idempotency_conflict`.
+
+For multi-timeframe publication, the owner needs Pro or Investor. Otherwise
+the API returns `403 multi_timeframe_plan_required`. Use the current version's
+verified backtest with matching windows. A mismatch can return
+`409 backtest_timeframe_mismatch`.
 
 The live scanner supports Binance crypto instruments. Publishing returns
 `409 live_market_not_supported` for unsupported data markets and
