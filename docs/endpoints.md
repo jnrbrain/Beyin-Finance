@@ -514,8 +514,10 @@ Requires Binance API keys linked. No body params.
 `funding`) whose balances could not be verified. Treat their empty maps as
 unavailable. An empty map for any other wallet is a verified empty balance.
 
-`data.spot` includes both free and locked balances. When the Spot wallet is
-available, `data.spot_available` contains the free amount per asset.
+`data.spot` totals free and locked balances. When the Spot wallet is verified,
+`data.spot_available` maps assets to their positive free balances. An empty map
+means there are no positive free balances. The field is omitted when Spot
+balances could not be verified.
 
 **Response:**
 ```json
@@ -523,6 +525,7 @@ available, `data.spot_available` contains the free amount per asset.
   "ok": true,
   "data": {
     "spot": {"BTC": 0.001, "USDT": 250.0},
+    "spot_available": {"BTC": 0.001, "USDT": 200.0},
     "futures": {"USDT": 100.0},
     "funding": {"USDT": 50.0}
   }
@@ -583,9 +586,11 @@ sizes return HTTP 400.
 
 `POST /user?request_type=binance_order_preview`
 
-Developer API credentials need the `read` permission. This read-only preview
-uses the same business fields as `binance_order`. The API reads current Binance
-Spot symbol filters, rounds quantity to an increment valid for both limit and market legs,
+Developer API credentials need the `read` permission.
+
+Uses the same business fields as `binance_order`, but does **not** place an
+exchange order or reserve balance. The API reads current Binance Spot symbol
+filters, rounds quantity to an increment valid for both limit and market legs,
 rounds prices to the price tick, validates minimums and checks the linked
 account's available base-asset balance. Placement is supported for **Spot
 long exits only**. A successful preview is not a balance reservation;
@@ -648,8 +653,9 @@ confirmation before calling `binance_order`.
 
 `POST /user?request_type=binance_order`
 
-Developer API credentials need the `trade` permission. This operation places
-a real Spot OCO (One-Cancels-Other) exit on Binance for an existing long balance. The TP leg is a `LIMIT_MAKER` sell. The SL leg is a `STOP_LOSS`
+Developer API credentials need the `trade` permission. This operation places a real Spot OCO
+(One-Cancels-Other) exit on Binance for an existing long
+balance. The TP leg is a `LIMIT_MAKER` sell. The SL leg is a `STOP_LOSS`
 market sell: `stop_loss_price` triggers the sale, but the final fill price is
 not guaranteed and may be lower during fast markets. Binance cancels the other
 leg when one leg completes. The implementation uses Binance's current
@@ -780,9 +786,9 @@ duplicate. Refresh `order_history` before taking another action.
 
 `POST /user?request_type=binance_order_cancel`
 
-Developer API credentials need the `trade` permission. Cancels a real, active
-Spot OCO order that belongs to the authenticated account. The API verifies the
-`order_history_id` against Beyin Finance's stored order record,
+Developer API credentials need the `trade` permission. Cancels a real, active Spot OCO order that
+belongs to the authenticated account. The API verifies the `order_history_id`
+against Beyin Finance's stored order record,
 checks the current Binance order-list state, and then requests cancellation.
 If a TP or SL leg completes first, the API reports that the order is already
 closed instead of claiming it was cancelled. A timeout is reconciled against
@@ -1534,7 +1540,7 @@ subscription lifecycle.
 |-------|------|----------|-------------|
 | `strategy_name` | string | Yes | |
 | `visibility` | string | Yes | `"private"` or `"public"` |
-| `credits_per_signal` | number | No | Legacy registry value. Use `monthly_price_credits` on the listing for Marketplace pricing. |
+| `credits_per_signal` | number | No | Legacy strategy visibility value. Defaults to `0` when omitted. See [Publish Strategy](#publish-strategy) for Marketplace pricing. |
 | `timeframe` | string | Yes* | (*required for public) e.g. `"4h"` |
 | `coins` | string[] | Yes* | (*required for public) coins to list |
 
@@ -1564,6 +1570,7 @@ Requirements for public: Must have a successful `full_range` backtest. Only coin
 
 **Errors:** 400 no full_range backtest, 400 no coins with positive return, 400 missing required fields for public.
 
+Marketplace subscriptions use the listing's `monthly_price_credits` for each prepaid 30-day period. Signal delivery uses the active subscription and adds no per-signal charge. See [Subscribe to a Listing](#subscribe) for the billing flow.
 
 ### Get Strategy Versions
 
@@ -2225,11 +2232,12 @@ the signal timestamp on the signal stream and the execution timestamp on the
 trade stream, falling back to the other timestamp when needed. Start at
 `offset: 0` after changing the sort or direction.
 
-On the first trades page, `first_trade_ts` and `last_trade_ts` report the
-earliest and latest entry times in the complete selected trade history, in
-Unix seconds. They are `null` for a complete history with no timed entries and
-omitted when only a truncated archive is available. New result summaries also
-include these dates when calculated from the complete trade history.
+The first trades page (`stream: "trades"`, `offset: 0`) includes
+`first_trade_ts` and `last_trade_ts` when the complete selected trade history
+is available. They report the earliest and latest entered trade times in Unix
+seconds across the selection, including rows beyond the current page. Both are
+`null` when the complete selection has no timed entries. Later pages, signal
+streams, and known truncated archives omit these fields.
 
 `backtest_history_unavailable` indicates absent archived data.
 `backtest_history_temporarily_unavailable` (HTTP `503`) indicates a read
