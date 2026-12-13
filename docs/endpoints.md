@@ -2459,10 +2459,12 @@ The legacy `{strategy_name, backtest_key}` request remains backward compatible.
 
 The default view lists unarchived jobs, newest first. Keep the filters and
 sort settings fixed when requesting another page. Missing metrics sort last.
+When the request includes `favorites_only` and omits `archived`, the history
+includes both archived and unarchived jobs before applying the favorite filter.
 The monthly rate compounds the total return over the test period using
 30.4375 days per month and a minimum of one month.
 
-Each job includes `archived`, `delete_protected` and
+Each job includes `archived`, `favorite`, `delete_protected` and
 `avg_monthly_return_pct` (null when unavailable). The owner's
 `marketplace_publications` list identifies the linked listings, their
 `backtest_saved_revision` and the `saved_settings` captured at publication.
@@ -2472,6 +2474,7 @@ Later edits to the backtest preserve this snapshot.
 |-------|------|----------|-------------|
 | `job_id` | string | No | Select one source job, including archived jobs unless filtered explicitly |
 | `archived` | boolean | No | Set to true for archived jobs only |
+| `favorites_only` | boolean | No | Set to true to list only jobs marked as favorites |
 | `sort_by` | string | No | `created_at` (default), `total_return_pct` or `avg_monthly_return_pct` |
 | `sort_order` | string | No | `desc` (default) or `asc` |
 | `strategy_name` | string | No | Filter by strategy |
