@@ -1481,11 +1481,9 @@ strategy's `signal_mode` decides whether `tp_condition` and `sl_condition` must
 be present. Send name and trading rule changes in separate requests.
 
 :::{warning}
-Rewriting or revising strategy logic creates a new version, starts AI code
-regeneration, sets the strategy to private, and can end Marketplace
-subscriptions immediately. To preserve a buyer's prepaid access, use
-[Unpublish Listing](#unpublish-listing) and wait for closure before changing
-published rules.
+A strategy linked to a Marketplace listing retains its trading rules after
+unpublication. Updating those rules returns HTTP 409 with
+`marketplace_strategy_retained`. Create a separate strategy to test new rules.
 :::
 
 **Example body (rename):**
@@ -1592,10 +1590,8 @@ Each returned version includes `status`: `available` means its strategy code is 
 | `target_version` | number | Yes |
 
 :::{danger}
-Rollback sets strategy visibility to private, clears the legacy registry fee,
-and can end Marketplace subscriptions immediately. Use
-[Unpublish Listing](#unpublish-listing) and wait for closure to preserve prepaid
-access before rolling back a published strategy.
+A listing keeps its link to the original strategy after unpublication.
+Rollback returns HTTP 409 with `marketplace_strategy_retained` while that link exists.
 :::
 
 **Example body:**
@@ -1619,8 +1615,9 @@ access before rolling back a published strategy.
 
 :::{danger}
 This is destructive. The client must require the user to type the exact strategy
-name. A strategy with an active marketplace listing cannot be deleted; unpublish
-it first.
+name. Every linked Marketplace listing must be unpublished and deleted first.
+A listing with any signal or subscription history permanently protects the
+strategy and its source backtest. Owners can archive these records.
 :::
 
 The operation verifies ownership and marketplace state before deletion. If the
@@ -1636,7 +1633,7 @@ request cannot be completed safely, no user-visible strategy data is removed.
 - 400: missing name or confirmation mismatch
 - 404: strategy not found (a strategy you do not own is also reported as 404,
   because the lookup is scoped to the authenticated owner)
-- 409: active marketplace listing must be unpublished first
+- 409: a Marketplace listing still references this strategy
 - 503: the deletion could not be completed safely; nothing was deleted
 
 ### Cancel Strategy Generation
@@ -2430,6 +2427,11 @@ It does not rerun the strategy scan or charge credits.
 
 `POST /backtest?action=delete_backtest`
 
+HTTP 409 with `backtest_marketplace_linked` means a listing still references
+the job. Unpublishing or archiving the listing preserves the link. HTTP 409
+with `backtest_links_unverified` means the server could not establish whether
+the job is safe to delete.
+
 | Field | Type | Required |
 |-------|------|----------|
 | `job_id` | string | Conditional | Preferred for async jobs; deletes the job prefix and removes it from the user index |
@@ -2447,8 +2449,23 @@ The legacy `{strategy_name, backtest_key}` request remains backward compatible.
 
 `POST /user?request_type=backtest_history`
 
+The default view lists unarchived jobs, newest first. Keep the filters and
+sort settings fixed when requesting another page. Missing metrics sort last.
+The monthly rate compounds the total return over the test period using
+30.4375 days per month and a minimum of one month.
+
+Each job includes `archived`, `delete_protected` and
+`avg_monthly_return_pct` (null when unavailable). The owner's
+`marketplace_publications` list identifies the linked listings, their
+`backtest_saved_revision` and the `saved_settings` captured at publication.
+Later edits to the backtest preserve this snapshot.
+
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
+| `job_id` | string | No | Select one source job, including archived jobs unless filtered explicitly |
+| `archived` | boolean | No | Set to true for archived jobs only |
+| `sort_by` | string | No | `created_at` (default), `total_return_pct` or `avg_monthly_return_pct` |
+| `sort_order` | string | No | `desc` (default) or `asc` |
 | `strategy_name` | string | No | Filter by strategy |
 | `coin` | string | No | Filter by coin (e.g. `"BTC"`) |
 | `timeframe` | string | No | Filter by timeframe (e.g. `"4h"`) |
@@ -2840,15 +2857,26 @@ listing detail. This view is available while the listing accepts subscribers.
 | `history_at` | number | Optional chart position between `0` and `1`. Centers the first page near that point. |
 | `history_offset` | integer | Optional zero-based offset. Overrides `history_at`. |
 | `history_limit` | integer | Optional page size. Default 25, maximum 50. |
+| `history_anchors` | boolean | Set to true without a coin filter to include verified chart positions in `anchors` when available. |
+| `history_all_signals` | boolean | Set to true without `history_at` to include skipped backtest signals, newest first. `entered_total` counts entries. Skipped rows have `entered: false` and `skip_reason`. |
+| `history_live` | boolean | Set to true for the listing's live model portfolio, newest signal first, within the latest 1,000 records. |
+| `history_entered` | boolean | With `history_live=true`, include only positions the portfolio entered. |
 
-Rows are ordered from earliest to latest exit. Use `offset + rows.length` to
+The default trade view orders rows from earliest to latest exit. Use `offset + rows.length` to
 request the next page when `has_more` is true. Trade timestamps use Unix
 seconds. `anchor_index` identifies the nearest trade when a chart position
 is supplied. An older listing without a verifiable publication archive
 returns `available: false`. Invalid paging or a coin outside the listing
 returns HTTP 400. The owner and subscribers within their paid period can
 request history through the authenticated listing detail with these same fields
-in the JSON body. History is limited to simulated trades.
+in the JSON body. Live portfolio entries describe listing signals. They do
+not establish that a subscriber placed an exchange order.
+
+The public listing detail exposes `backtest_metrics.start_ts`, `end_ts` and
+`drawdown_curve_pct` when available. Each drawdown point corresponds to the
+same index in `equity_curve_pct`. Use `live_end_ts` for the latest signal when
+present. `signal_metrics.live_signal_count` includes skipped signals and
+`live_entered_count` counts entries in the live portfolio window.
 
 ```json
 {
@@ -3005,9 +3033,11 @@ live configuration. The response `run_config` includes `timeframe`,
 `data_market` (candle source), `market_type` (execution market),
 `position_side`, and `leverage`. A verified two-way Futures strategy uses
 `position_side` equal to `both`. Spot listings use `long`.
-A leverage change in a saved portfolio replay
-affects the reported backtest outcome. The live scan keeps the original
-backtest's leverage.
+New full listings use the verified result's `divide` and Futures leverage,
+including those of the selected saved revision. Spot leverage is always 1.
+An explicit `divide` must match the verified value or publication returns
+HTTP 409 with `backtest_settings_mismatch`. Older listings keep their
+existing live settings.
 
 The verified backtest must identify the current strategy version. Rerun the
 backtest before publishing if the API returns HTTP 409
@@ -3119,6 +3149,11 @@ Unpublishing removes the listing from browse and blocks new subscriptions and
 renewals. If a prepaid subscription is still active, subscribers keep access
 until `expires_at`. If there are no active subscriptions, closure is immediate.
 The owner can repeat the request to check or finalize closure.
+
+Unpublication preserves the listing, its settings and its links to the strategy
+and source backtest. Only a closed listing with no previous subscription or
+signal can be permanently removed by the owner. An expired subscription or
+a skipped signal still protects the history.
 
 **Response while prepaid access is active:**
 ```json
