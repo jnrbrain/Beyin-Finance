@@ -2870,7 +2870,9 @@ listing detail. This view is available while the listing accepts subscribers.
 | `history_anchors` | boolean | Include verified chart positions in `anchors` when available. Accepts a `coin` filter. |
 | `history_all_signals` | boolean | Set to true without `history_at` to include skipped backtest signals, newest first. `entered_total` counts entries. Skipped rows have `entered: false` and `skip_reason`. |
 | `history_live` | boolean | Set to true for the listing's live model portfolio, newest signal first, within the latest 1,000 records. |
-| `history_entered` | boolean | With `history_live=true`, include only positions the portfolio entered. |
+| `history_sort` | string | Choose `date_desc`, `date_asc`, `return_desc` or `return_asc`. Sorting applies before pagination. Missing sort values come last. Chart positions and anchors retain chronological order. |
+| `history_include_live` | boolean | With `history_sort`, merge visible live rows into the historical list before pagination. Live rows carry `live: true`. |
+| `history_entered` | boolean | With `history_live=true` or `history_sort`, select only positions the portfolio entered. In sorted responses, `signal_total` and `entered_total` count the selected streams before this filter. |
 | `history_status` | string | With `history_live=true`, choose `all` (default), `open` (entered and still open) or `history` (closed and skipped). |
 
 When the archive includes balances, `history_anchors=true` returns a
@@ -2879,7 +2881,9 @@ Use the remaining anchors to resolve the positions under the cursor.
 `balance_usd` shows the simulated value of an initial USD 100 after each
 exit. A coin chart compounds only accepted portfolio entries for that coin
 from the same USD 100 baseline. Completed entries include `holding_seconds`
-and can include `stop_price` and `target_price`.
+and can include `stop_price`, `target_price` and `close_type`. Older records
+may omit the exit reason. Use `exit_price` for the recorded fill. A stop
+trigger can differ from that fill because of slippage.
 
 Portfolio rows and chart anchors can include `balance_impact_pct`. This
 is the signed percentage change in simulated equity when a position
