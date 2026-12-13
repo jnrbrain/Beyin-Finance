@@ -2727,6 +2727,12 @@ This authenticated form adds `is_owner`, `subscription_status`, and
 `selected_coins` for the caller. The `owner` value uses the same publisher ID
 as the public response.
 
+Check `can_view_open_signals` before displaying live levels. The server grants
+access to the licensed owner and to licensed subscribers during their paid
+period. Other viewers receive a placeholder with `redacted=true` and
+`entered` for each open or skipped signal. Coin-filtered requests omit
+these placeholders. The public route always uses the restricted view.
+
 The public `GET /tradingdata` response is the unwrapped listing object. The
 `ok`/`data` envelope shown below is the authenticated `/user` response.
 
@@ -2823,18 +2829,22 @@ detail omit the private `strategy_key` and `local_strategy_name`. Older listings
 use their stored public alias without the generated ID suffix. A listing with
 no stored public title receives a generic label.
 
-For newly published full-mode listings, `backtest_metrics.equity_curve_pct`
-contains up to 120 points from the exact selected result, normalized to return
-from the initial balance. `backtest_metrics.actual_signal_curve_pct` is empty
-until the listing has closed signals after publication; when present, it starts
-at the backtest's final return and compounds subsequent closed signal returns
-for coins in `listed_coins`. This is signal performance for display and is not
-the publisher's account balance. The source is bounded to the latest 1,000
-closed strategy signal rows per detail request before applying the listing
-time and coin filters. Clients may display the selected backtest in
-yellow and the post-publication signal series in blue. These curve fields are
-optional for older listings: clients should state that a verified chart is
-unavailable instead of rebuilding one from a mutable saved view. The existing
+For verified snapshots, each row of `backtest_metrics.coins` can include
+three counts. `portfolio_trade_count` counts entries accepted by the selected
+portfolio. `independent_trade_count` counts trades in the standalone coin
+result and corresponds to the legacy `trade_count` on that row. `signal_count`
+includes skipped signals. Sum the first field across all portfolio assets to
+reconcile the portfolio trade count. Missing counts indicate unavailable data.
+
+For full-mode listings, `backtest_metrics.equity_curve_pct` contains up to
+120 points normalized to return from the initial balance. The optional
+`actual_signal_curve_pct` starts at the backtest's final return when the
+first live model position closes. Each entry reserves a share of available
+cash based on remaining slots. `divide` comes from the published settings.
+The model tracks up to the latest 1,000 listing signals, including skips
+and open positions. A `no_slot`, `coin_busy` or `signal_only` event can trigger
+a notification without opening a position or changing realized returns.
+These figures describe simulated portfolio performance. The existing
 publish-time aggregate metrics remain available in that case. For an older
 saved-portfolio listing, the server may return a curve only if the exact saved
 revision, all original source ETags, listed coin scope, and final return still
@@ -2857,10 +2867,19 @@ listing detail. This view is available while the listing accepts subscribers.
 | `history_at` | number | Optional chart position between `0` and `1`. Centers the first page near that point. |
 | `history_offset` | integer | Optional zero-based offset. Overrides `history_at`. |
 | `history_limit` | integer | Optional page size. Default 25, maximum 50. |
-| `history_anchors` | boolean | Set to true without a coin filter to include verified chart positions in `anchors` when available. |
+| `history_anchors` | boolean | Include verified chart positions in `anchors` when available. Accepts a `coin` filter. |
 | `history_all_signals` | boolean | Set to true without `history_at` to include skipped backtest signals, newest first. `entered_total` counts entries. Skipped rows have `entered: false` and `skip_reason`. |
 | `history_live` | boolean | Set to true for the listing's live model portfolio, newest signal first, within the latest 1,000 records. |
 | `history_entered` | boolean | With `history_live=true`, include only positions the portfolio entered. |
+| `history_status` | string | With `history_live=true`, choose `all` (default), `open` (entered and still open) or `history` (closed and skipped). |
+
+When the archive includes balances, `history_anchors=true` returns a
+`chart` with matching return and drawdown arrays. The first anchor is null.
+Use the remaining anchors to resolve the positions under the cursor.
+`balance_usd` shows the simulated value of an initial USD 100 after each
+exit. A coin chart compounds only accepted portfolio entries for that coin
+from the same USD 100 baseline. Completed entries include `holding_seconds`
+and can include `stop_price` and `target_price`.
 
 The default trade view orders rows from earliest to latest exit. Use `offset + rows.length` to
 request the next page when `has_more` is true. Trade timestamps use Unix
@@ -2914,8 +2933,9 @@ present. `signal_metrics.live_signal_count` includes skipped signals and
 {"ok": true, "data": {"subscription_id": "sub_5c9f...", "listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "active_coins": ["BTC", "ETH"], "billing_period": "monthly", "monthly_price_credits": 2, "signal_price_credits": 2, "credits_charged": 2, "next_charge_at": 1786600000, "expires_at": 1786600000, "bindings_created": 2}}
 ```
 
-Developer API credentials need the `credits` permission, including for a
-free listing. The subscription ID is deterministic for the authenticated user
+Subscribing and receiving signals require an active license, including for
+a free listing. An active demo or gift also qualifies. Developer API
+credentials need the `credits` permission. The subscription ID is deterministic for the authenticated user
 and listing. Subscription activation, the first prepaid charge, and one signal
 binding per listed coin are committed together. The prepaid period is 30
 days. Use `next_charge_at` and `expires_at` as Unix timestamps in seconds.
@@ -3001,11 +3021,15 @@ page. Malformed cursors and non-integer page sizes return HTTP 400.
 
 ### List Signal Strategies
 
-`POST /user?request_type=signal_strategy_list` requires `read`. The response includes `active_count`, `limit`, and `strategies`. Each strategy has an `id`, `source` (`own` or `marketplace`), `name`, `coins`, and `paused`. Marketplace entries include `listing_id`, `owner`, `monthly_price_credits`, `auto_renew`, and `expires_at`. Receiving signals from your own strategy does not spend credits.
+`POST /user?request_type=signal_strategy_list` requires `read`. The response includes `active_count`, `published_count`, `license_valid`, `limit` and `strategies`.
+Each strategy has an `id`, `source` (`own`, `published` or `marketplace`), `name`,
+`coins`, `paused` and `can_pause`. Each published listing uses one active
+slot until unpublished, independently of the publisher's personal alerts.
+Published entries have `can_pause=false`. Subscription entries include `listing_id`, `owner`, `monthly_price_credits`, `auto_renew`, and `expires_at`. Receiving signals from your own strategy does not spend credits.
 
 ### Pause or Resume Signal Strategies
 
-`POST /user?request_type=signal_strategy_set_paused` requires `write`. Send `{"source":"marketplace","id":"sub_5c9f...","paused":true}`. Pausing releases an active signal slot and stops new signal delivery. Paid Marketplace access and renewal follow the subscription's billing state. Resuming may return `403 active_signal_strategy_limit`. Resuming your own multi-timeframe signals without an active Pro or Investor plan returns `403 multi_timeframe_plan_required`. Subscribers with insufficient credits receive a reminder within three days of renewal, and a notice if their subscription ends for insufficient credits.
+`POST /user?request_type=signal_strategy_set_paused` requires `write`. Send `{"source":"marketplace","id":"sub_5c9f...","paused":true}`. Pausing a personal strategy or subscription releases its active slot and stops new signal delivery for that entry. A pause request for `source=published` returns HTTP 409 with `published_strategy_unpausable`. Paid Marketplace access and renewal follow the subscription's billing state. Resuming may return `403 active_signal_strategy_limit`. Resuming your own multi-timeframe signals without an active Pro or Investor plan returns `403 multi_timeframe_plan_required`. Subscribers with insufficient credits receive a reminder within three days of renewal, and a notice if their subscription ends for insufficient credits.
 
 ### Publish Strategy
 
