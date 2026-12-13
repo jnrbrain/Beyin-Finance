@@ -1753,7 +1753,8 @@ queued symbols and per-symbol progress.
 | `timeframe` | string | Yes | Strategy evaluation timeframe |
 | `asset_class` | string | Auto | Optional catalog disambiguation |
 | `market` | string | Auto | Optional dataset disambiguation |
-| `max_hold_days` | integer | `30` | Affects estimated data lookahead |
+| `exit_limits` | object | Omitted | Optional gross TP/SL distances from entry. Use `{}` for no discretionary limits. See the rules below. |
+| `max_hold_days` | integer | `30` | 1–30 days. Affects estimated data lookahead |
 
 **Response:**
 ```json
@@ -1822,7 +1823,8 @@ directly.
 | `commission` | number | `0.2` | Custom round-trip commission percentage used only with `commission_model=other`; fixed Binance profiles ignore this field. |
 | `position_pct` | number | `100` | Percent of the current simulated balance committed to each single-run trade; it directly changes the equity curve and final balance |
 | `min_gap_candles` | integer | `ceil(max(timeframe seconds, MIN_SIGNAL_INTERVAL_SECONDS) / timeframe seconds)`; the current live interval defaults to 3600 seconds | Minimum strategy-timeframe candle steps between accepted entries; signals inside the gap are skipped. Backtest callers may override it explicitly. |
-| `max_hold_days` | integer | `30` | Maximum holding period, 1–365 days; `max_wait_days` remains a legacy alias |
+| `exit_limits` | object | Omitted | Optional gross TP/SL distances from entry. Use `{}` for no discretionary limits. See the rules below. |
+| `max_hold_days` | integer | `30` | Maximum holding period, 1–30 days; `max_wait_days` remains a legacy alias |
 | `min_profit_pct` | number | `0.01` | Minimum net TP return after round-trip commission and spread are deducted. The gross TP distance is raised to at least `max(2 × commission, min_profit_pct + commission + spread)`; if that floor exceeds `max_profit_pct`, the signal is skipped. |
 | `max_profit_pct` | number | `100` | Maximum entry-to-TP price distance before leverage; leveraged account return may be higher, subject to liquidation; maximum accepted value is 500 |
 | `min_loss_pct` | number | `0.1` | Minimum percentage distance from entry price to the stop price |
@@ -1836,10 +1838,24 @@ directly.
   completed bar is available at `[-2]` and the new bar starts at `[-1]` with
   only the price known at that boundary. `signal_time` is the signal's display
   timestamp; `time` is the simulated entry timestamp.
-- `max_hold_days` defaults to 30. If neither TP, SL, nor liquidation closes a
+- `max_hold_days` defaults to 30 and is clamped to 1–30 days. If neither TP, SL, nor liquidation closes a
   position before its deadline, it closes at the open of the first available 1-minute candle
   whose timestamp is at or after that deadline. The old `max_wait_days` key remains accepted for
   queued legacy requests.
+- Send the same `exit_limits` object to `estimate` and the launch action
+  (`run`, `full_range` or `portfolio`). For example,
+  `{"exit_limits":{"min_tp_pct":2.25,"max_sl_pct":1.2}}` sets a minimum
+  take-profit distance of 2.25% and a maximum stop distance of 1.2%.
+  These are price distances before leverage. A stop fill may incur slippage.
+- Each of `min_tp_pct`, `max_tp_pct` (0.01–500), `min_sl_pct` and
+  `max_sl_pct` (0.01–100) is optional. Use at most two decimal places.
+  The engine adjusts long and short prices to the nearest permitted boundary
+  and skips a signal if no valid price tick fits. The mandatory gross TP floor
+  still applies. Reversed ranges and a maximum TP below the trading cost
+  floor fail validation before credits are reserved.
+- An empty `exit_limits` object applies only the mandatory floor. Omit the
+  object to retain the legacy defaults below. Combining it with legacy
+  profit/loss fields or `reject` mode returns `400 invalid_exit_limits`.
 - **signal_filter_mode = `clamp`** (default): the engine raises a TP below the cost-aware gross floor, caps TP distances above `max_profit_pct`, and adjusts SL distances outside the configured min/max range. A signal is skipped if the required TP floor exceeds `max_profit_pct`.
 - **signal_filter_mode = `reject`:** the mandatory cost-aware TP floor is still applied. A signal is skipped if the floor exceeds `max_profit_pct`, if its TP is above the configured maximum, or if its SL entry distance falls outside the configured min/max range. Other TP/SL prices are not adjusted in this mode.
 - **min/max profit/loss** settings are passed to the strategy function as ratio parameters (`min_profit_ratio`, `max_profit_ratio`, `max_loss_ratio`, `min_loss_ratio`). `min_profit_ratio` is the gross TP floor computed from commission, spread, and the minimum net return; the other ratios express the configured TP/SL distance bounds.
@@ -1920,7 +1936,8 @@ backtest applies the maximum holding-time exit (30 days by default).
 | `timeframe` | string | Required | Strategy evaluation timeframe |
 | `asset_class` | string | Auto | Optional catalog disambiguation |
 | `market` | string | Auto | Optional dataset disambiguation |
-| `max_hold_days` | integer | `30` | Maximum holding period, 1–365 days |
+| `exit_limits` | object | Omitted | Optional gross TP/SL distances from entry. Use `{}` for no discretionary limits. See the rules below. |
+| `max_hold_days` | integer | `30` | Maximum holding period, 1–30 days |
 | `commission_model` | string | Derived from market | Crypto Spot uses fixed 0.2%, Crypto Futures uses fixed 0.07%; non-crypto data uses `other` (custom cost, not Marketplace eligible) |
 | `commission` | number | `0.2` | Used only for `commission_model=other`; fixed Binance profiles ignore it |
 
@@ -1963,7 +1980,8 @@ are processed at a time per user; any other selected symbols are queued.
 | `asset_class` | string | Auto | Optional catalog disambiguation |
 | `market` | string | Auto | Optional shared dataset disambiguation |
 | `timeframe` | string | Required | Strategy evaluation timeframe |
-| `max_hold_days` | integer | `30` | Maximum holding period, 1–365 days |
+| `exit_limits` | object | Omitted | Optional gross TP/SL distances from entry. Use `{}` for no discretionary limits. See the rules below. |
+| `max_hold_days` | integer | `30` | Maximum holding period, 1–30 days |
 | `divide` | integer | Number of symbols | 1–min(20, unique selected symbols) position slots; higher values are clamped to this maximum |
 | `initial_balance` | number | `100` | Shared starting balance |
 | `commission` | number | `0.2` | Round-trip commission percentage; fixed Binance profiles override caller input |
