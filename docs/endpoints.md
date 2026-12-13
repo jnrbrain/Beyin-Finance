@@ -2714,6 +2714,11 @@ identity is tracked for audit and entitlement checks.
 `owner` is the publisher's six-character Beyin ID. An invalid legacy ID is
 represented by an empty string.
 
+Each listing carries a `backtest_metrics` preview with `start_ts` and `end_ts`
+in Unix seconds and `total_trades`. A zero timestamp means the date is
+unavailable. When the published snapshot contains a valid equity series,
+`equity_curve_pct` contains up to 120 cumulative percentage-return points.
+
 Continue while `has_more` is true and send `next_cursor` unchanged, even after
 an empty page. Filter matching and listings closed to new subscribers can leave
 a page empty. A null cursor identifies the final page. Malformed cursors return
