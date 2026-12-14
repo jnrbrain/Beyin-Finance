@@ -2950,6 +2950,7 @@ present. `signal_metrics.live_signal_count` includes skipped signals and
 |-------|------|----------|-------------|
 | `listing_id` | string | Yes | |
 | `selected_coins` | string[] | No | Legacy field. Valid listing coin codes are accepted. The subscription always covers every listed coin. |
+| `resume_renewal` | boolean | No | Set to true when resuming an existing prepaid subscription. This mode cannot create or charge for a new subscription. |
 
 **Validations:** An active license, gift, or demo is required. Demo uses Investor limits. The listing exposes `required_plan`. Self-subscription is rejected and plan coin and strategy limits apply.
 
@@ -2973,10 +2974,13 @@ days. Use `next_charge_at` and `expires_at` as Unix timestamps in seconds.
 Delivery itself does not spend an additional credit.
 
 If the subscriber turned off renewal and still has time left in the prepaid
-period, the same request turns renewal back on when the listing terms match.
-This returns `auto_renew: true` and `credits_charged: 0`. A subscriber whose
-license expires can use the prepaid period through `expires_at`. Renewal
-requires valid access.
+period, send `{"listing_id": "lst_abc123", "resume_renewal": true}`. If the
+listing terms still match and the subscriber has valid access, the response
+includes `auto_renew: true` and `credits_charged: 0`. Retrying after successful
+resumption returns the same renewal state. If the prepaid period has ended,
+this mode returns `409 subscription_period_ended` without creating an order or
+charging credits. A subscriber whose license expires keeps the prepaid
+subscription record through `expires_at`. Renewal requires valid access.
 
 If the response is lost or a retry returns 409, check
 [My Subscriptions](#my-subscriptions) for the listing and covered coins.
