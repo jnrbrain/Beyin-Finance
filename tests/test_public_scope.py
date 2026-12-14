@@ -174,10 +174,10 @@ class PublicReferenceScopeTests(unittest.TestCase):
     def test_telegram_bot_scope_is_documented(self):
         self.assertIn("### Telegram Bot Scope", PUBLISHED_SOURCE)
         self.assertIn(
-            "The Telegram bot is an account handoff and notification channel.",
+            "sign-in,\nand linking buttons open the official Beyin Finance Mini App.",
             PUBLISHED_SOURCE,
         )
-        self.assertIn("It is not a separate market-data source", PUBLISHED_SOURCE)
+        self.assertIn("Integrations should use the documented REST endpoints", PUBLISHED_SOURCE)
 
     def test_marketplace_examples_use_listing_titles_and_keep_strategy_keys_private(self):
         self.assertIn(

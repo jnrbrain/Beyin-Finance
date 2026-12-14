@@ -97,18 +97,19 @@ credential to replace.
 
 ### Telegram Bot Scope
 
-The Telegram bot is an account handoff and notification channel. It serves
-accounts that were already connected through the official Beyin Finance app or
-website. It can show account and plan information, deliver signals, manage
-signal automation preferences, and guide manually confirmed Binance order
-actions.
+The Telegram bot can show account and plan information, deliver signals,
+manage signal preferences, start strategy and backtest workflows, and guide
+manually confirmed Spot order actions. In-chat account registration, sign-in,
+and linking buttons open the official Beyin Finance Mini App. The official
+website and supported Android builds also offer Telegram sign-in. These are
+first-party account flows.
 
-For security, the bot never accepts or displays Beyin passwords, Binance API
-keys, Developer API secrets, or other persistent credentials. During the secure
-linking migration, account registration/linking, Binance credential management,
-and Developer API-key management are unavailable in Telegram; use the official
-app or website instead. It is not a separate market-data source, and clients
-must still use the Beyin Finance API endpoints documented here.
+The bot does not collect passwords or persistent Binance or Developer API
+credentials in chat. Use the official app or website to manage those
+credentials. The bot can issue a short-lived account recovery code in private
+chat. Redeem it on the official Beyin Finance recovery page to reset the
+password. Integrations should use the documented REST endpoints and their own
+Developer API credentials.
 
 ### Request correlation
 

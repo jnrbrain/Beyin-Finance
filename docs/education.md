@@ -170,6 +170,15 @@ supplied — viewer state such as ownership.
 
 **Errors:** 404 not found, 429 rate limited.
 
+Set `include_web_checkout=true` to receive `data.web_checkout_available` for
+the current viewer. It is true when the published paid product has an active
+Shopier listing and the seller and provider pass checkout checks. It is false
+for viewers who already have access. Use `data.owned` to show the course
+instead of a purchase action. Use both the product flag and
+[Commerce Capabilities](#get-commerce-capabilities) to show a paid web
+purchase action. Free acquisition is separate from paid checkout. When a session
+is supplied with this option, an invalid or expired session returns HTTP 401.
+
 ### Get Curriculum Preview
 
 `GET /education/v1/products/{product_id}/curriculum`
