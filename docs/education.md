@@ -698,12 +698,13 @@ validation failures.
 |--------|---------|
 | 400 | Bad request / validation error |
 | 401 | Missing or invalid session token |
-| 403 | Authenticated but not allowed (not a leader, not the owner, or no entitlement) |
+| 403 | Authenticated but not allowed (not a leader, not the owner, no entitlement, or the account is suspended) |
 | 404 | Not found |
 | 409 | Conflict (duplicate, or state does not allow the operation) |
 | 412 | Precondition failed — stale `If-Match` ETag |
 | 422 | Unprocessable — request is well-formed but violates a business rule (e.g. checkout closed, refund outside window) |
 | 429 | Rate limited — retry after backoff |
+| 503 | Authentication or another required service is temporarily unavailable; retry without clearing the current session |
 
 For `429`, honor `Retry-After` when supplied and use backoff with jitter. On
 `412`, re-read the resource and reconcile your edits with the current version
