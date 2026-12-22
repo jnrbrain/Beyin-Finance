@@ -40,6 +40,12 @@ Authorization: Bearer <session_token>
 Content-Type: application/json
 ```
 
+Some web and mobile clients also send `device_platform` for cross-service
+compatibility. Education accepts it in CORS, but it does not authenticate a
+caller or change Education behavior. Browser preflight also allows `X-Platform`,
+the separate storefront selector used by
+[Commerce Capabilities](#get-commerce-capabilities) and checkout.
+
 Public catalog reads accept an optional token: they work unauthenticated, and
 when a token is present the response is enriched with viewer-specific state
 (such as whether you already own a product). Public certificate verification

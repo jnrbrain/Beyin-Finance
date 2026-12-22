@@ -26,6 +26,7 @@ PUBLISHED_SOURCE = "\n".join(
 class PublicReferenceScopeTests(unittest.TestCase):
     PUBLIC_USER_OPERATIONS = {
         "account_info",
+        "analytics_consent",
         "active_signals",
         "api_key_generate",
         "api_key_revoke",
@@ -53,8 +54,10 @@ class PublicReferenceScopeTests(unittest.TestCase):
         "credits_history",
         "economic_calendar",
         "economic_news",
+        "economic_news_sentiment_history",
         "favorite_coin",
         "login_history",
+        "license_history",
         "marketplace_listing_detail",
         "marketplace_my_listings",
         "marketplace_my_subscriptions",
@@ -108,6 +111,7 @@ class PublicReferenceScopeTests(unittest.TestCase):
         "community_following",
         "community_leaders",
         "community_posts",
+        "economic_public_preview",
         "get_klines",
         "market_candles",
         "market_live",
@@ -224,6 +228,21 @@ class PublicReferenceScopeTests(unittest.TestCase):
         self.assertIn('"RUNTIME_LIMIT"', strategy_reference)
         self.assertIn("before credits", strategy_reference)
         self.assertNotIn("5,000-candle backtest window", strategy_reference)
+
+    def test_backtest_documents_uncertain_exits_when_m1_data_has_gaps(self):
+        self.assertIn('close_type: "DATA_GAP"', ENDPOINTS)
+        self.assertIn('open_details.reason: "m1_data_gap"', ENDPOINTS)
+        self.assertIn('summary.data_gap_count', ENDPOINTS)
+        self.assertIn('skip_reason: "data_gap"', ENDPOINTS)
+
+    def test_exact_strategy_capability_is_not_described_as_a_semantic_proof(self):
+        self.assertIn("model's classification, not an independent proof", ENDPOINTS)
+        self.assertIn("deterministic verifier for arbitrary natural-language", ENDPOINTS)
+
+    def test_education_auth_documents_suspended_accounts_and_dependency_outage(self):
+        education = (ROOT / "docs" / "education.md").read_text(encoding="utf-8")
+        self.assertIn("account is suspended", education)
+        self.assertIn("503 | Authentication or another required service", education)
 
     def test_unimplemented_exit_fields_are_absent_from_public_strategy_docs(self):
         strategy_reference = ENDPOINTS.split("## Strategy", 1)[1].split(

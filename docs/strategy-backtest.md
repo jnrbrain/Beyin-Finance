@@ -2,7 +2,12 @@
 
 Use this flow to create a private strategy, simulate its results, and, if the
 result qualifies, publish a Marketplace listing. Generation and backtest
-launches spend credits. Publishing makes a listing visible to others.
+launches spend credits. Newly approved support-program credits are held in a
+separate `program_credits` balance and are used first for these operations while
+unexpired; any remainder is charged to ordinary `beyin_credits`. A failed
+operation refunds each portion to the balance it came from. Marketplace
+subscriptions/renewals and AI chat use ordinary credits only. Legacy shared
+balances are not migrated. Publishing makes a listing visible to others.
 
 Use the two headers from [Quickstart](quickstart.md#verify-the-credential).
 Paths below are relative to `https://api.beyinfinance.com`.
@@ -23,7 +28,8 @@ with a unique `Idempotency-Key` header and a strategy body.
 ```
 
 Save the strategy name and idempotency key before sending the request. An
-accepted generation starts in `generating` and reserves 1 credit. If the
+accepted generation starts in `generating` and reserves 1 credit from the
+eligible balances. If the
 response is interrupted, retry the same request with the same key and body.
 If the inputs change, use a new key for the new operation.
 
@@ -58,7 +64,8 @@ if the result is intended for Marketplace publishing. For a specific date range,
 use [Run Specified Range Backtest](endpoints.md#run-specified-range-backtest) for
 one instrument or [Launch Portfolio Backtest](endpoints.md#launch-portfolio-backtest)
 for several. Follow the parameters for the selected action. The launch reserves
-1 credit per eligible instrument. Send a unique `Idempotency-Key` and keep
+1 credit per eligible instrument from unexpired program credits first, then
+ordinary credits. Send a unique `Idempotency-Key` and keep
 it with the request inputs. Save the returned `job_id` before starting
 status polling.
 

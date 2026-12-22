@@ -49,6 +49,19 @@ A missing or invalid credential returns HTTP 401 on authenticated routes.
 | `credits` | Strategy generation and AI edits, backtest launches, paid subscriptions, AI chat |
 | `trade` | Placing and cancelling supported live Spot OCO orders on a linked Binance account |
 
+The support-program balance is returned separately as `program_credits` by
+`account_info`. It can fund strategy creation/revision and backtests, but it is
+not accepted for Marketplace subscriptions or renewals, or AI chat. Those
+operations use the ordinary `beyin_credits` balance. First-party redeem-code
+rewards are returned separately as `redeem_program_credits`; this bucket is
+eligible for strategy generation/revision and backtests, but not Marketplace
+subscriptions/renewals or AI chat. Eligible strategy and backtest charges use
+unexpired support-program credits, then redeem-program credits, then the
+ordinary balance; refunds return to the same buckets that were charged. Existing
+legacy support-program grants are not migrated from the ordinary balance. Code
+redemption itself requires a first-party app session and is not part of the
+Developer API-key surface.
+
 New keys always include `read`. The other permissions are independent and
 selected at creation. Older keys are read-only. Revoke and recreate a key to
 grant additional permissions. An operation denied for missing permission
@@ -85,7 +98,7 @@ with Beyin Finance must allow `3.120.214.198`.
 > `market_candles`, `get_klines`, `market_quote`, `market_symbol_info`,
 > `platform_notifications`, `community_posts`, `community_chat`,
 > `community_leaders`, `marketplace_browse`, `marketplace_listing`,
-> `marketplace_reviews`, and `changelog`.
+> `marketplace_reviews`, `economic_public_preview`, and `changelog`.
 
 A rejected or revoked Developer API key carries `"code":
 "invalid_credentials"`. See the Errors section for the complete marker table.
@@ -175,7 +188,6 @@ Retry-After: 15               # Seconds until reset
 
 | Plan | Monthly | Annual (-50%) | Max Active Strategies | Max Pairs/Strategy |
 |------|---------|---------------|----------------------|-------------------|
-| Free | – | – | 0 | 0 |
 | Starter | $10 | $60 | 1 | 1 |
 | Plus | $20 | $120 | 2 | 5 |
 | Pro | $50 | $300 | 5 | 10 |
@@ -339,8 +351,12 @@ No body required.
     "beyin_id": "<BEYIN_ID>",
     "app_theme": "dark",
     "app_language": "en",
+    "analytics_consent": null,
+    "analytics_consent_updated_at": 0,
     "plan": "pro",
     "beyin_credits": 7.35,
+    "program_credits": 10.0,
+    "redeem_program_credits": 25.0,
     "license_expires_at": 1790000000,
     "demo_expires_at": 0,
     "active_own_strategies": 3,
@@ -386,6 +402,15 @@ No body required.
 }
 ```
 
+`beyin_credits` is the ordinary balance. `program_credits` is the separate
+support-program balance returned for newly approved program grants. Its
+unexpired balance is available for strategy creation/revisions and backtests;
+it cannot pay for Marketplace subscriptions or renewals, or AI chat. The
+`redeem_program_credits` field is a separate balance for first-party campaign
+code rewards, usable only for strategy creation/revisions and backtests.
+Existing legacy support-program balances are not migrated and remain in the
+ordinary balance.
+
 The `strategies` map is keyed by the account's stable `strategy_name`. Use
 `display_name` for labels when it is present and the map key for strategy
 operations.
@@ -399,6 +424,51 @@ appearance. The account holder can save a choice in the app's settings.
 `app_language` is the latest reported UI language (`en` or `tr`), or `null`
 when it has yet to be reported. The app resolves language from the device
 unless a language was selected on that installation.
+
+`analytics_consent` is the account-wide choice for optional Google Analytics 4
+on the web and Firebase Analytics on mobile. `null` means no optional choice has been
+saved, and `analytics_consent_updated_at` is a Unix timestamp in seconds (zero
+when no choice exists). The choice is shared between the signed-in web and
+mobile clients. Firebase Crashlytics crash/error reporting in mobile release
+builds is separate from this preference; Firebase retains mobile crash stack
+traces, minidumps and associated installation identifiers for 90 days. It does
+not control the minimal first-party service activity markers: authenticated
+accounts receive at most one platform marker per UTC day,
+retained for 180 days. Telegram interaction telemetry stores only a fixed action
+category and an HMAC-pseudonymized account key for up to 30 days; message text,
+passwords and raw button/callback contents are not stored. When optional
+measurement is enabled, a pseudonymous client/app analytics identifier may be
+linked to the account for purchase attribution with a 180-day expiry. It is not
+used after expiry and is removed after payment or when consent is withdrawn. It
+does not grant access to any other account operation.
+
+### Update Analytics Consent
+
+`POST /user?request_type=analytics_consent`
+
+Requires a valid signed-in JWT. Developer API keys are not accepted for this
+preference. A choice is optional; declining does not block account or product
+features.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `granted` | boolean | Yes | `true` to allow optional Google Analytics 4 / Firebase Analytics measurement, `false` to decline or withdraw this choice. Automatic first-party daily activity markers and fixed-category Telegram telemetry are unaffected. |
+
+```json
+{
+  "granted": true
+}
+```
+
+```json
+{
+  "ok": true,
+  "data": {
+    "analytics_consent": true,
+    "analytics_consent_updated_at": 1784936800
+  }
+}
+```
 
 ### Get Login History
 
@@ -504,6 +574,56 @@ correction and rely on the signed `amount`.
 The deterministic `transaction_id` is the duplicate-removal key. Return the
 opaque cursor unchanged; malformed cursors and non-integer page sizes return
 HTTP 400.
+
+### Get License and Demo History
+
+`POST /user?request_type=license_history`
+
+Requires a first-party JWT session. Developer API key authentication is not
+accepted because this response contains private payment history. No request
+body fields are required.
+
+The response reports whether the account has consumed its one-time demo,
+whether it can start the demo now, and the latest 50 successful plan/license
+payments. Demo eligibility is limited to accounts with no prior plan purchase
+and no active paid or gift license; it is also false after a demo was granted
+or used. Purchases are returned newest first. Refunds
+remain in the purchase history and are marked with `type: "refund"`.
+
+**Response:**
+```json
+{
+  "ok": true,
+  "data": {
+    "demo": {"used": true, "eligible": false, "expires_at": 1785542400},
+    "license_expires_at": 1788134400,
+    "gift_expires_at": 0,
+    "purchases": [
+      {
+        "payment_id": "shopier-order-123",
+        "provider": "shopier",
+        "previous_plan": "starter",
+        "new_plan": "plus",
+        "billing_period": "monthly",
+        "amount": "20.00",
+        "currency": "USD",
+        "credits_added": "20",
+        "license_seconds_added": 2592000,
+        "created_at": 1785542400,
+        "match_method": "note_beyin_id",
+        "shopier_order_id": "shopier-order-123",
+        "type": "payment"
+      }
+    ],
+    "count": 1,
+    "has_more": false
+  }
+}
+```
+
+The response omits buyer contact details and provider metadata. `payment_id`
+can be passed to `payment_receipt_download` to retrieve a receipt when one is
+available.
 
 ### Get Binance Balance
 
@@ -843,7 +963,20 @@ Returns personal notifications newest first.
   "ok": true,
   "data": {
     "notifications": [
-      {"id": "notification_1784900000", "title": "Backtest Complete", "body": "Your BTC 4h backtest finished", "event_type": "backtest_complete", "timestamp": 1784900000}
+      {
+        "id": "ntf_1784900000_example",
+        "type": "backtest_completed",
+        "title": "Backtest completed",
+        "body": "Momentum started: 12 signals and 4 trades.",
+        "timestamp": 1784900000,
+        "read": false,
+        "data": {
+          "job_id": "BCKTST_example",
+          "strategy_name": "momentum225",
+          "coin": "BTC",
+          "timeframe": "1h"
+        }
+      }
     ],
     "count": 1,
     "last_evaluated_key": "base64...",
@@ -855,6 +988,16 @@ Returns personal notifications newest first.
 The cursor encodes the last `(timestamp, id)` ordering key and must be returned
 unchanged. `has_more=false` with a null cursor is the final page. A malformed
 cursor or non-integer page size returns HTTP 400.
+
+Each notification has a `type` and may include a type-specific `data` object.
+Strategy lifecycle notifications use `strategy_created` and `strategy_failed`;
+their `data` may contain `strategy_name`, `generation_id`, and `open_editor`.
+Backtest lifecycle notifications use `backtest_started`, `backtest_completed`,
+and `backtest_failed`; their `data` contains `job_id` and may also include
+`strategy_name`, `coin`, and `timeframe`. Clients can use these fields to open
+the corresponding strategy editor or backtest job. Channel delivery follows
+the user's notification preferences; email also requires a configured SES
+sender in the deployment.
 
 ### Mark Notifications Read
 
@@ -911,7 +1054,7 @@ as their reference code, newest first. Referred users' IDs are **masked**
 ```
 
 `joined_at` is a Unix timestamp in seconds. `plan` is the referred user's
-current plan identifier (`free` when no paid plan is active).
+current plan identifier (`starter` when no higher plan is active).
 
 ### Redeem Referral Commission
 
@@ -1198,6 +1341,157 @@ If no matching items exist, `news` is an empty array. The API does not invent
 sample news. **Errors:** 400 if the cursor is invalid; 503 if the data store is
 temporarily unavailable.
 
+### Get Daily News Sentiment Index
+
+`POST /user?request_type=economic_news_sentiment_history`
+
+**Free** for every authenticated user. The response contains completed daily
+points in ascending date order. Days follow `Europe/Istanbul`; the current,
+incomplete day is not included. The default window is 90 days and the maximum
+is 365 days. Each point includes positive, neutral, negative, high-impact,
+medium-impact, and low-impact article counts, plus six sentiment-by-impact
+counts. `important` means high or medium impact; `low_impact` means low impact.
+The anonymous marketing preview is described below.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `days` | number | No | Number of completed calendar days (default 90, range 1–365) |
+
+Each daily index is bounded to `-5..+5`. Every classified, relevant article is
+weighted by classifier confidence and impact (`HIGH` 1.5, `MEDIUM` 1.0, `LOW`
+0.5). The score blends 60% weighted directional balance
+`(positive_weight - negative_weight) / effective_weight` with 40% normalized
+weighted classifier score `(weighted_mean / 5)`. Neutral articles remain in the
+effective-weight denominator, so a mostly neutral day stays close to zero. The
+blended value is multiplied by `5 * (1 - exp(-effective_weight / 20))`; sparse
+days are damped while sustained one-sided, strongly scored coverage can
+approach `-5` or `+5`. Unclassified, irrelevant, `NONE`-impact, and
+index-excluded items do not affect the score or aggregate counts. `index` is
+`null` when a day has no eligible weighted analysis; its `sample_count` is still
+returned so clients can show a gap instead of a neutral zero.
+
+**Example body:**
+```json
+{
+  "days": 90
+}
+```
+
+**Response:**
+```json
+{
+  "ok": true,
+  "data": {
+    "timezone": "Europe/Istanbul",
+    "scale": {"min": -5, "max": 5},
+    "days": 90,
+    "points": [
+      {
+        "date": "2026-12-14",
+        "timestamp": 1797195600,
+        "index": 1.42,
+        "sample_count": 8,
+        "weighted_sample_count": 8,
+        "positive_count": 5,
+        "neutral_count": 2,
+        "negative_count": 1,
+        "high_impact_count": 3,
+        "medium_impact_count": 4,
+        "low_impact_count": 1,
+        "positive_important_count": 4,
+        "positive_low_impact_count": 1,
+        "neutral_important_count": 2,
+        "neutral_low_impact_count": 0,
+        "negative_important_count": 1,
+        "negative_low_impact_count": 0,
+        "confidence": 0.81
+      },
+      {
+        "date": "2026-12-15",
+        "timestamp": 1797282000,
+        "index": null,
+        "sample_count": 0,
+        "weighted_sample_count": 0,
+        "positive_count": 0,
+        "neutral_count": 0,
+        "negative_count": 0,
+        "high_impact_count": 0,
+        "medium_impact_count": 0,
+        "low_impact_count": 0,
+        "positive_important_count": 0,
+        "positive_low_impact_count": 0,
+        "neutral_important_count": 0,
+        "neutral_low_impact_count": 0,
+        "negative_important_count": 0,
+        "negative_low_impact_count": 0,
+        "confidence": null
+      }
+    ],
+    "cost_credits": 0.0
+  },
+  "timestamp": 1797422400
+}
+```
+
+Daily points are upserted by the Economic Data collector and are retained as
+historical summaries after individual news rows expire. **Errors:** 400 if
+`days` is outside 1–365; 503 if the data store is temporarily unavailable.
+
+### Get Public Economic News Preview
+
+`GET /tradingdata?request_type=economic_public_preview&days=90`
+
+No credentials are required. This limited preview returns at most the newest
+relevant news item, the nearest upcoming calendar event, and completed daily
+sentiment points. It does not expose the rest of the live feed. Daily points
+cover `Europe/Istanbul`, are returned in ascending date order, and include the
+volume-damped weighted index from `-5` to `+5`, positive/neutral/negative counts,
+and high/medium/low-impact counts, as well as positive/neutral/negative counts
+split between important (high + medium) and low-impact news.
+The default history window is 90 days and the maximum is 365 days. Responses
+are cacheable for three minutes.
+
+| Query parameter | Type | Required | Description |
+|-----------------|------|----------|-------------|
+| `days` | number | No | Completed calendar days (default 90, range 1–365) |
+
+**Response:**
+```json
+{
+  "ok": true,
+  "data": {
+    "timezone": "Europe/Istanbul",
+    "scale": {"min": -5, "max": 5},
+    "days": 90,
+    "news": [{"id": "news_123", "title": "Latest market news", "source": "example", "timestamp": 1797420000}],
+    "calendar": [{"id": "cal_123", "title": "Next economic event", "event_time": "2026-12-18T13:30:00Z", "timestamp": 1797600600}],
+    "points": [{
+      "date": "2026-12-15",
+      "timestamp": 1797282000,
+      "index": 1.42,
+      "sample_count": 8,
+      "positive_count": 5,
+      "neutral_count": 2,
+      "negative_count": 1,
+      "high_impact_count": 3,
+      "medium_impact_count": 4,
+      "low_impact_count": 1,
+      "positive_important_count": 4,
+      "positive_low_impact_count": 1,
+      "neutral_important_count": 2,
+      "neutral_low_impact_count": 0,
+      "negative_important_count": 1,
+      "negative_low_impact_count": 0
+    }],
+    "generated_at": "2026-12-17T10:00:00+00:00"
+  },
+  "timestamp": 1797501600
+}
+```
+
+**Errors:** 400 if `days` is outside 1–365; 503 if the Economic Data table is
+temporarily unavailable.
+
 ### Get Economic Calendar
 
 `POST /user?request_type=economic_calendar`
@@ -1324,7 +1618,9 @@ public after a successful full_range backtest.
 **Cost:** 1 credit. The attempt record, profile state and debit are committed
 atomically before generation is queued. The full credit is refunded exactly
 once if generation, validation, benchmarking, or queueing fails, so a failed
-attempt costs nothing.
+attempt costs nothing. For accounts with a separate support-program balance,
+an unexpired program credit is used first and any remainder comes from
+`beyin_credits`; the refund follows that original split.
 
 **Example body:**
 ```json
@@ -1429,6 +1725,14 @@ can pass to the AI revise flow. Telegram uses the same owner-scoped `strategy_ed
 operation as the app and web. The generator requires the model to include the
 capability marker; after three missing/invalid markers it fails safely as
 `AMBIGUOUS` rather than reporting unsupported code as exact.
+
+`SUPPORTED_EXACT` is the model's classification, not an independent proof that
+the generated code matches every detail of the natural-language rule. The
+backend checks generated-code safety, the exact entry signature and direction,
+declared timeframe inputs, history bounds, and runtime budget; it does not have
+a deterministic verifier for arbitrary natural-language trading semantics.
+Review the generated conditions and backtest signals before relying on a
+strategy.
 
 After generation, read `timeframe_mode` from the strategy details. The server
 derives it from the strategy inputs. For `single_timeframe`, choose one interval
@@ -1725,7 +2029,10 @@ credit**. A single-symbol `run` costs 1 credit; `full_range` and `portfolio`
 cost 1 credit per symbol that passes data/range validation. The full amount is
 reserved before processing starts and is refunded if the job fails. The charge does
 not increase with candle count or the number of data windows. `estimate` reports the
-same amount that launch will reserve.
+same amount that launch will reserve. An unexpired, separate support-program
+balance is charged first, then the ordinary `beyin_credits` balance. Failed-job
+refunds return to those same source balances. The `current_credits` estimate is
+the combined available amount; expired program credits are excluded.
 
 **Candle and execution model for new jobs:** All requested timeframes are
 rebuilt from chronological 1-minute OHLCV data: open is the first source open,
@@ -1740,7 +2047,14 @@ evaluate the forming bar when their requested condition calls for it. A position
 `time` records the simulated entry time. Exit checks begin with the next
 available 1-minute candle so price movement before the entry is not used.
 Missing 1-minute intervals are not synthesized; an incomplete target-timeframe
-bucket with a gap is not used as a valid candle.
+bucket with a gap is not used as a valid candle. By default, the engine also
+skips strategy entry evaluation when adjacent candles in any required window
+are not exactly one target-timeframe apart. This prevents code that indexes
+`[-2]` and `[-1]` from treating nonadjacent bars as consecutive. A strategy may
+receive timestamp-gapped candles only when its generation metadata marks
+timestamp continuity as required. This model-reported flag is not proof that
+the strategy handles every gap correctly. The opt-in does not make an
+incomplete forming candle valid.
 
 For multi-symbol jobs, at most two symbols per user are processed at once.
 Remaining symbols wait in the job queue; poll `action=status` to show active and
@@ -1844,7 +2158,9 @@ directly.
   `[-2]`; intrabar conditions may use `[-1]`. At a target-bar boundary, the
   completed bar is available at `[-2]` and the new bar starts at `[-1]` with
   only the price known at that boundary. `signal_time` is the signal's display
-  timestamp; `time` is the simulated entry timestamp.
+  timestamp; `time` is the simulated entry timestamp. Minimum signal spacing
+  is assigned to the `time` decision boundary, so an M1 candle closing exactly
+  on a higher-timeframe boundary belongs to the new timeframe bucket.
 - `max_hold_minutes` defaults to 43,200 and is clamped to 1–43,200 minutes. If neither TP, SL, nor liquidation closes a
   position before its deadline, it closes at the open of the first available 1-minute candle
   whose timestamp is at or after that exact deadline. `max_hold_days` and the older `max_wait_days`
@@ -1893,6 +2209,15 @@ candle open, and high (`max(open, high, SL)`). TP fills at its target price.
 mode order, with bit 0 for `body`, bit 1 for `midpoint`, and bit 2 for `wick`.
 The selected `trades` view includes `same_candle_conflict` when any of those
 scenarios had a same-candle TP/SL collision.
+
+If an M1 data gap falls between entry and the first possible exit, the engine
+cannot establish whether TP or SL was reached during the missing interval. It
+keeps the position open with `close_type: "DATA_GAP"` and
+`open_details.reason: "m1_data_gap"`; the position is not counted as a gain or
+loss. The result's `summary.data_gap_count` reports affected positions, and the signals stream reports
+`skip_reason: "data_gap"`. An uncertain or otherwise unclosed position reserves
+its slot through `reserve_until_ts` so later signals are not treated as if that
+position had certainly closed.
 
 `summary.exit_scenarios.scenarios` contains one compact summary and equity
 curve for each TP reference. `all_positions` stores shared entry fields once
@@ -2174,6 +2499,11 @@ read projection and does not alter the original result artifact.
 }
 ```
 
+`summary.avg_signals_per_month` is derived as `total_signals` divided by the
+elapsed backtest range in 30.4375-day month equivalents, rounded to two decimal
+places. Historical result responses recalculate this field from the saved
+signal count and range so old stored values follow the same formula.
+
 The result's `summary.exit_scenarios` reports `tp_modes`, the `body` default,
 the `wick` stop model, `source_timeframe: "1m"`, and the fixed
 `same_candle_policy: "stop_first"`. Each of `scenarios.body`,
@@ -2444,6 +2774,10 @@ HTTP 409 with `backtest_marketplace_linked` means a listing still references
 the job. Unpublishing or archiving the listing preserves the link. HTTP 409
 with `backtest_links_unverified` means the server could not establish whether
 the job is safe to delete.
+HTTP 409 with `backtest_signal_linked` means an owner's personal signal
+strategy still has a binding to the backtest's strategy. Remove that signal
+binding before deletion; archiving remains available. Signal-link verification
+errors fail closed and do not remove the backtest.
 
 | Field | Type | Required |
 |-------|------|----------|
@@ -2473,13 +2807,18 @@ Each job includes `archived`, `favorite`, `delete_protected` and
 `avg_monthly_return_pct` (null when unavailable). The owner's
 `marketplace_publications` list identifies the linked listings, their
 `backtest_saved_revision` and the `saved_settings` captured at publication.
-Later edits to the backtest preserve this snapshot.
+`active_signal_bindings` lists matching personal signal bindings, while
+`signal_linked` is true for a protected Marketplace publication or a personal
+signal binding. Later edits to the backtest preserve each published snapshot.
+Signal-linked records remain protected from deletion; archive them to remove
+them from the default history view.
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `job_id` | string | No | Select one source job, including archived jobs unless filtered explicitly |
 | `archived` | boolean | No | Set to true for archived jobs only |
 | `favorites_only` | boolean | No | Set to true to list only jobs marked as favorites |
+| `signal_bound_only` | boolean | No | Set to true to return only jobs linked to a personal signal binding or a protected Marketplace publication. Omitting `archived` includes both archived and unarchived linked jobs. |
 | `sort_by` | string | No | `created_at` (default), `total_return_pct` or `avg_monthly_return_pct` |
 | `sort_order` | string | No | `desc` (default) or `asc` |
 | `strategy_name` | string | No | Filter by strategy |
@@ -2930,6 +3269,15 @@ The public listing detail exposes `backtest_metrics.start_ts`, `end_ts` and
 same index in `equity_curve_pct`. Use `live_end_ts` for the latest signal when
 present. `signal_metrics.live_signal_count` includes skipped signals and
 `live_entered_count` counts entries in the live portfolio window.
+`signal_metrics` also reports realized performance for closed, entered live
+positions: `total_return_pct`, `profit_factor`, `sharpe_ratio`,
+`sortino_ratio`, `calmar_ratio`, `expectancy_pct`, `exposure_pct`,
+`avg_profit_per_trade_pct`, `avg_win_return_pct`, `avg_loss_return_pct`,
+`best_trade_pct`, `worst_trade_pct`, `avg_holding_hours`,
+`longest_win_streak`, and `longest_loss_streak`. These fields use the same
+formulas as saved backtest metrics. Skipped and open signals affect live counts
+and signal rate but do not affect realized performance. Treat ratios as
+unavailable for display until `closed_count` is positive.
 
 ```json
 {
@@ -2976,6 +3324,19 @@ binding per listed coin are committed together. The prepaid period is 30
 days. Use `next_charge_at` and `expires_at` as Unix timestamps in seconds.
 `signal_price_credits` is the compatibility alias for the monthly price.
 Delivery itself does not spend an additional credit.
+For a paid subscription, the same commit debits the subscriber and credits the
+listing owner; a free subscription moves no credits. After activation, the
+subscriber receives a subscription notice and the listing owner receives a new
+subscriber notice that identifies the subscriber by their six-character Beyin
+ID. Subscription, renewal, low-credit, auto-renewal-stop, and
+end-of-subscription notices are localized independently for each recipient
+using their saved app language.
+Successful paid renewals debit and credit both accounts in one transaction,
+then notify both parties. Free renewals also notify both parties without moving
+credits.
+The initial Marketplace charge and every renewal use only ordinary
+`beyin_credits`; support-program `program_credits` are not eligible for this
+purchase.
 
 If the subscriber turned off renewal and still has time left in the prepaid
 period, send `{"listing_id": "lst_abc123", "resume_renewal": true}`. If the
@@ -3129,7 +3490,7 @@ could not be read for verification.
 | `backtest_saved_revision` | integer | No | `0` or omitted selects the immutable original result. A positive value selects that exact saved portfolio revision returned by the authenticated backtest result view. |
 
 :::{warning}
-Requirements for `signal_mode=full`: Select a completed portfolio or single-asset result that proves full available history and has a positive aggregate return. The server resolves the job only under the authenticated user's storage, checks strategy and raw-data integrity, and never trusts a return sent by the client. With `backtest_saved_revision=0` or omitted, the aggregate comes from the immutable original result. With a positive revision, the server requires that exact saved portfolio revision, verifies that its source ETags still match, and requires `requested_coins` to exactly match its saved `selected_coins`. The listing's aggregate comes from that server-calculated saved replay; full-range proof and per-coin eligibility remain tied to the immutable original result. If the saved revision or source data changed, the server returns HTTP 409 and the publisher must reopen the backtest and select it again. Only coins with positive original per-coin return, at least 10 trades, and per-trade geometric gain strictly above 1.001 are listed; a saved portfolio is rejected if any selected coin is ineligible. The mobile and web publishing forms select a verified result and derive the coin scope automatically. `signal_mode=signal_only` remains available to API clients, requires no backtest and accepts every requested coin.
+Requirements for `signal_mode=full`: Select a completed portfolio or single-asset result that proves full available history and has a positive aggregate return. The server resolves the job only under the authenticated user's storage, checks strategy and raw-data integrity, and never trusts a return sent by the client. With `backtest_saved_revision=0` or omitted, the aggregate comes from the immutable original result. With a positive revision, the server requires that exact saved portfolio revision, verifies that its source ETags still match, and requires `requested_coins` to be a non-empty subset of that revision's saved `selected_coins`. The listing's aggregate and immutable publication snapshot come from that server-calculated saved replay; full-range proof and per-coin eligibility remain tied to the immutable original result. If the saved revision or source data changed, the server returns HTTP 409 and the publisher must reopen the backtest and select it again. Only coins with positive original per-coin return, at least 10 trades, and per-trade geometric gain strictly above 1.001 are listed. Ineligible coins are omitted, while the original saved selection and other publication settings remain preserved in the snapshot. The mobile and web publishing forms select a verified result and derive the eligible coin scope automatically. `signal_mode=signal_only` remains available to API clients, requires no backtest and accepts every requested coin.
 :::
 
 The selected original result or saved revision must use `position_mode:
@@ -3154,6 +3515,12 @@ of the corresponding order endpoint.
 ```json
 {"ok": true, "data": {"listing_id": "lst_abc123", "public_name": "Trend Takip Edici", "strategy_name": "Trend Takip Edici", "status": "active", "listed_coins": ["BTC", "ETH"], "rejected_coins": {}, "monthly_price_credits": 0, "billing_period": "monthly", "signal_mode": "full", "backtest_job_id": "job-123", "backtest_saved_revision": 7, "backtest_result_view": "saved_portfolio", "run_config": {"timeframe": "4h", "data_market": "spot", "market_type": "futures", "position_side": "long", "leverage": 3}, "total_pnl_pct": 356.52, "win_rate_pct": 72, "backtest_metrics": {"total_return_pct": 356.52, "win_rate_pct": 72, "total_trades": 80, "max_drawdown_pct": 18.5, "profit_factor": 1.9, "sharpe_ratio": 1.4, "sortino_ratio": 2.1, "calmar_ratio": 1.8, "expectancy_pct": 0.62, "avg_signals_per_month": 18.4}, "backtest_summary": {"BTC": {"pnl_pct": 12.5, "win_rate": 68.0, "trades": 42}, "ETH": {"pnl_pct": 24.0, "win_rate": 70.0, "trades": 38}}}}
 ```
+
+For a listing that includes only some backtested coins, `backtest_metrics.total_signals`
+and `avg_signals_per_month` use the immutable result's per-coin `total_signals`
+for `listed_coins`; that sum and its rate are persisted in the publication
+snapshot. Legacy listings are recalculated from their immutable result when it
+is available. Return and risk metrics remain the selected portfolio aggregate.
 
 **Errors:** 400 invalid strategy, title (`invalid_public_name`), price or coin
 list, or no eligible coins (`no_eligible_coins`). 403 if the strategy belongs
@@ -3794,7 +4161,7 @@ All AI requests use the short `/ai` resource. Integrator requests use the same
 ```
 
 The `message` value is required and limited to 4,000 characters. A successful
-request deducts `0.03` credits and returns `cevap` plus optional structured
+request deducts `0.03` ordinary `beyin_credits` and returns `cevap` plus optional structured
 `veri`. If the AI service is temporarily unavailable, that charge is refunded
 and the endpoint returns HTTP 503. Insufficient credits return HTTP 402 with
 `{"hata":"Yetersiz kredi","gerekli":0.03}`.
