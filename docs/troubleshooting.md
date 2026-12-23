@@ -1,57 +1,85 @@
+---
+description: Common problems and the steps that solve them.
+---
+
 # Troubleshooting
 
-Check the HTTP status and any documented `code`, `reason`, or `reason_code`
-fields in the body. Display `error` or `message` to help the user understand the
-outcome. Use machine-readable values to decide whether your integration should
-retry or ask the user to change something.
+Find your problem, then follow the steps. [Errors and limits](errors.md) lists
+every status and code.
 
-For Education, read `error.code`, `error.message`, and `error.retryable` from
-the [nested error object](education.md#errors).
+## The key does not work
 
-## Verify authentication
+| You see | Do this |
+|---------|---------|
+| `401 invalid_credentials` | Check that you send both headers and that no space or line break was copied with the values. If the key was revoked or the secret is lost, create a new key. |
+| `401 session_expired` | The key headers did not arrive. Check their names: `X-API-Key` and `X-API-Secret`. |
+| `400 mixed_auth_credentials` | Remove the session headers and send only the key. |
+| `403 insufficient_api_key_scope` | Read `required_scope`. Create a new key with that permission. |
+| `403 first_party_auth_required` | Use the app or the website for this operation. |
+| `403` without a code | Check that your plan is active and that the item belongs to you. |
+| `503 api_key_store_unavailable` | Wait and try again. Your key is fine. |
 
-| Response | Next step |
-|----------|-----------|
-| `401 invalid_credentials` | Verify both headers and their exact values. Check the credential in account settings. Replace it if it has been revoked or cannot be recovered. |
-| `401` with a documented session error | If you are building a session-based client, follow the session rules for that operation. Developer API requests use the key pair. |
-| `403` | Check the operation's authentication mode, account access, and ownership requirements. |
-| `403 insufficient_api_key_scope` | Read `required_scope`. In account settings, revoke and create a replacement key with the needed permission if authorized. |
-| `403 first_party_auth_required` | Use the official app or dashboard for that operation. |
-| `503 api_key_store_unavailable` | Retry an eligible request with backoff. Keep the existing credentials. |
+## I get "too many requests"
 
-See [Authentication](endpoints.md#authentication) for the supported surfaces
-and [Education authentication](education.md#authentication) for session-based
-Education operations.
+Wait for the number of seconds in `Retry-After`, then try again. If the header is
+missing, follow [Try again the right way](errors.md#try-again-the-right-way).
 
-## Respect throttling
+If the reason is `backtest_concurrency_limit` or `strategy_generation_in_progress`,
+wait until your running job ends, or cancel it.
 
-On HTTP `429`, wait for the `Retry-After` delay when the API provides it.
-If it is absent, use capped exponential backoff with jitter for requests that
-can be retried safely. Set a retry limit and respect the caller's overall
-timeout. [Rate Limit Headers](endpoints.md#rate-limit-headers) describes the
-remaining request budget when a route provides it.
+## The connection dropped
 
-For `backtest_concurrency_limit` or `strategy_generation_in_progress`, continue
-following the existing work. Use the [strategy and backtest guide](strategy-backtest.md)
-to find and cancel work you no longer need.
+You do not know whether the server did the work. What to do depends on the
+request:
 
-## Recover from an uncertain outcome
+| Request | Do this |
+|---------|---------|
+| Reading data | Send it again. |
+| Creating or editing a strategy | Send the same request with the same `Idempotency-Key`. |
+| Starting a backtest | Send the same request with the same `Idempotency-Key` within 24 hours. Without a key, look at [your backtests](reference/backtests.md#list-my-backtests) first. |
+| Publishing a listing | The same, within 24 hours. Without a key, look at [your listings](reference/marketplace-publishing.md#list-my-listings) first. |
+| Subscribing | Look at [your subscriptions](reference/marketplace.md#list-my-subscriptions) first. |
+| Sending an AI chat message | Send the same message with the same `Idempotency-Key`. |
+| Placing an order | See the next section. |
+| Paying for a course | Repeat with the same key, product, price version, and storefront, or check the [order](education-students.md#get-an-order). |
 
-| Situation | Next step |
-|-----------|-----------|
-| A read times out or gets a temporary service error | Retry with backoff within your time budget. |
-| Strategy create or edit loses its response | Reuse the same `Idempotency-Key` and request body as documented for the operation. On `409 idempotency_conflict`, check the original request and use a new key for a new operation. |
-| A backtest launch or Marketplace publish loses its response | Retry within 24 hours with the original `Idempotency-Key` and inputs. If no key was sent, check [Backtest History](endpoints.md#backtest-history) or [My Listings](endpoints.md#my-listings) before resubmitting. |
-| An Education checkout loses its response | Reuse the same key, product, price version, and storefront for a newly created checkout. If you have the order ID, check [Get Order Status](education.md#get-order-status). |
-| A live order's outcome is unknown | Check [Order History](endpoints.md#get-order-history) or Binance before resubmitting. Follow the operation's reconciliation and idempotency rules. |
-| A backtest result exceeds the response limit | Use [Get All Trades or Signals](endpoints.md#get-all-trades-or-signals) for available paginated records. See [Get Result](endpoints.md#get-result) for the result-size behavior. |
-| Education returns a stale-version error | Fetch the latest resource and review its changes before retrying with its current `ETag`. |
+## An order has an unclear status
+
+The status is `processing` or `unknown_checking` when Binance has not confirmed the
+result yet. The order may exist.
+
+1. Do not send a new order.
+2. Read the [order history](reference/orders.md#list-my-orders), or look at the
+   orders in your Binance account.
+3. If you repeat the request, use the same `idempotency_key` and the same values.
+
+## The backtest did not start
+
+| You see | Do this |
+|---------|---------|
+| `402` | Add credits. The estimate shows `current_credits`. |
+| `422 backtest_runtime_limit` | The test is too large. Choose fewer dates, a shorter holding time, or a strategy that looks back less. |
+| `400 spot_short_only` | The strategy only sells short. Choose Futures. |
+| `400 strategy_timeframe_mismatch` | Use the first timeframe in the `timeframes` list of the strategy. |
+
+## The result is too large
+
+If `history_paginated` is `true`, or the API answers `413 backtest_response_too_large`,
+read the trades in pages with
+[List trades or signals](reference/backtest-results.md#list-trades-or-signals).
+
+## Someone else changed the item
+
+A `409` with a revision, or `412` in the Education API, means that your copy is
+old. Read the item again, look at the changes, and then send your update.
 
 ## Contact support
 
-Keep the method, route and operation name, UTC timestamp, HTTP status, error
-code, and the `X-Correlation-ID` response header when provided. Include the
-strategy or job ID if relevant. Remove credentials, signed URLs, and private
-account details from any logs you share. See
-[Request correlation](endpoints.md#request-correlation) and the
-[Errors reference](endpoints.md#errors).
+Write to [info@beyinfinance.com](mailto:info@beyinfinance.com) and include:
+
+- the operation and the time in UTC
+- the HTTP status and the error code
+- the `X-Correlation-ID` header of the answer
+- the strategy, job, or listing ID, if there is one
+
+Remove the key, the secret, signed links, and private account details first.

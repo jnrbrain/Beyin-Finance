@@ -6,21 +6,27 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ENDPOINTS = (ROOT / "docs" / "endpoints.md").read_text(encoding="utf-8")
-PUBLISHED_FILES = (
-    "README.md",
-    "docs/index.rst",
-    "docs/operations.rst",
-    "docs/quickstart.md",
-    "docs/strategy-backtest.md",
-    "docs/troubleshooting.md",
-    "docs/endpoints.md",
-    "docs/education.md",
-    "docs/contributors.md",
+DOCS = ROOT / "docs"
+PAGES = sorted(
+    path for path in DOCS.rglob("*") if path.suffix in (".md", ".rst")
+)
+PUBLISHED_FILES = ("README.md",) + tuple(
+    path.relative_to(ROOT).as_posix() for path in PAGES
 )
 PUBLISHED_SOURCE = "\n".join(
     (ROOT / path).read_text(encoding="utf-8") for path in PUBLISHED_FILES
 )
+REFERENCE = {
+    path.stem: path.read_text(encoding="utf-8")
+    for path in sorted((DOCS / "reference").glob("*.md"))
+}
+ENDPOINTS = "\n".join(REFERENCE.values())
+OPERATION = re.compile(r"^```\{operation\} (\w+) (\S+)\n(.*?)^```$", re.M | re.S)
+
+
+def flat(text):
+    """Join wrapped lines, so a sentence can be checked as one string."""
+    return re.sub(r"\s+", " ", text)
 
 
 class PublicReferenceScopeTests(unittest.TestCase):
@@ -153,6 +159,34 @@ class PublicReferenceScopeTests(unittest.TestCase):
         )
         self.assertEqual(backtest_actions, self.PUBLIC_BACKTEST_ACTIONS)
 
+    def test_every_operation_card_is_complete(self):
+        allowed_access = {
+            "key", "guest", "guest-only", "session",
+            "education-guest", "education-session", "education-leader",
+        }
+        seen = set()
+        for path in PAGES:
+            for method, route, body in OPERATION.findall(path.read_text(encoding="utf-8")):
+                with self.subTest(page=path.name, route=route):
+                    options = dict(re.findall(r"^:([a-z]+): (.+)$", body, re.M))
+                    self.assertNotIn((method, route), seen)
+                    seen.add((method, route))
+                    self.assertTrue(options.get("summary"))
+                    self.assertIn(options.get("access"), allowed_access)
+                    # A key needs a permission for every operation it may call.
+                    self.assertEqual(options["access"] == "key" and "permission" not in options, False)
+                    if options["access"] in ("session", "guest-only"):
+                        self.assertNotIn("permission", options)
+        self.assertGreater(len(seen), 150)
+
+    def test_live_order_operations_are_marked(self):
+        for route in ("binance_order", "binance_order_cancel", "signal_entry_submit"):
+            card = re.search(
+                rf"\{{operation\}} POST /user\?request_type={route}\n(.*?)^```$",
+                ENDPOINTS, re.M | re.S,
+            )[1]
+            self.assertIn("real order", card)
+
     def test_published_json_examples_are_valid(self):
         for path in PUBLISHED_FILES:
             source = (ROOT / path).read_text(encoding="utf-8")
@@ -166,46 +200,51 @@ class PublicReferenceScopeTests(unittest.TestCase):
         self.assertFalse(any(ROOT.rglob("runtime-integration-notes.md")))
 
     def test_market_ticker_contract_uses_beyin_api(self):
+        self.assertIn("GET /tradingdata?request_type=market_ticker", PUBLISHED_SOURCE)
         self.assertIn(
-            "GET /tradingdata?request_type=market_ticker",
-            PUBLISHED_SOURCE,
-        )
-        self.assertIn(
-            "they must not call exchange ticker endpoints directly",
-            PUBLISHED_SOURCE,
+            "should use this operation instead of asking the exchange directly",
+            flat(REFERENCE["market-data"]),
         )
 
     def test_telegram_bot_scope_is_documented(self):
-        self.assertIn("### Telegram Bot Scope", PUBLISHED_SOURCE)
+        concepts = flat((DOCS / "concepts.md").read_text(encoding="utf-8"))
+        self.assertIn("## The app, the website, and the Telegram bot", concepts)
         self.assertIn(
-            "sign-in,\nand linking buttons open the official Beyin Finance Mini App.",
-            PUBLISHED_SOURCE,
+            "registration, sign-in, and account linking open the official "
+            "Beyin Finance Mini App",
+            concepts,
         )
-        self.assertIn("Integrations should use the documented REST endpoints", PUBLISHED_SOURCE)
+        self.assertIn("Integrations use the operations in this reference", concepts)
 
     def test_marketplace_examples_use_listing_titles_and_keep_strategy_keys_private(self):
         self.assertIn(
             "Unique only within the authenticated user's account",
-            ENDPOINTS,
+            REFERENCE["strategies"],
         )
-        marketplace = ENDPOINTS.split("## Marketplace\n", 1)[1].split("\n## ", 1)[0]
 
-        def examples(heading):
-            section = marketplace.split(f"### {heading}\n", 1)[1].split(
-                "\n### ", 1
-            )[0]
-            return [
-                json.loads(block)
-                for block in re.findall(r"^```json[ \t]*\n(.*?)^```$", section, re.M | re.S)
+        def examples(page, heading):
+            section = REFERENCE[page].split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
+            requests = [
+                json.loads(re.sub(r"^:[a-z]+:.*\n", "", block, flags=re.M))
+                for block in re.findall(r"^```\{request\}\n(.*?)^```$", section, re.M | re.S)
+                if "{" in block
             ]
+            responses = [
+                json.loads(block)
+                for block in re.findall(r"^```json\n(.*?)^```$", section, re.M | re.S)
+            ]
+            return requests, responses
 
-        publish_request, publish_response = examples("Publish Strategy")
+        publish_requests, publish_responses = examples(
+            "marketplace-publishing", "Publish a listing"
+        )
+        publish_request = publish_requests[0]
         listings = (
-            examples("Browse Listings")[0]["listings"][0],
-            examples("Listing Detail")[0]["data"],
-            examples("Subscribe")[-1]["data"],
-            examples("My Subscriptions")[0]["data"]["subscriptions"][0],
-            publish_response["data"],
+            examples("marketplace", "Browse listings")[1][0]["listings"][0],
+            examples("marketplace", "Get listing detail for my account")[1][0]["data"],
+            examples("marketplace", "Subscribe")[1][0]["data"],
+            examples("marketplace", "List my subscriptions")[1][0]["data"]["subscriptions"][0],
+            publish_responses[0]["data"],
         )
         for listing in listings:
             with self.subTest(listing=listing):
@@ -215,43 +254,38 @@ class PublicReferenceScopeTests(unittest.TestCase):
                 self.assertNotIn("strategy_key", listing)
                 self.assertNotIn("local_strategy_name", listing)
 
-        owner_listing = examples("My Listings")[0]["data"]["listings"][0]
+        owner_listing = examples("marketplace-publishing", "List my listings")[1][0][
+            "data"]["listings"][0]
         self.assertEqual(owner_listing["local_strategy_name"], publish_request["strategy_key"])
         self.assertEqual(owner_listing["public_name"], publish_request["public_name"])
 
-    def test_backtest_lookback_uses_runtime_preflight_not_fixed_5000_cap(self):
-        strategy_reference = ENDPOINTS.split("## Strategy", 1)[1].split(
-            "## Backtest", 1
-        )[0]
-        self.assertIn("no fixed 5,000-target-candle lookback ceiling", strategy_reference)
-        self.assertIn('"backtest_runtime_limit"', strategy_reference)
-        self.assertIn('"RUNTIME_LIMIT"', strategy_reference)
-        self.assertIn("before credits", strategy_reference)
-        self.assertNotIn("5,000-candle backtest window", strategy_reference)
+    def test_oversized_backtests_are_refused_before_any_charge(self):
+        backtests = flat(REFERENCE["backtests"])
+        self.assertIn('"backtest_runtime_limit"', backtests)
+        self.assertIn('"RUNTIME_LIMIT"', backtests)
+        self.assertIn("The test is too large. No credit was taken.", backtests)
+        self.assertNotIn("5,000-candle backtest window", PUBLISHED_SOURCE)
+        self.assertIn("up to 1,000 candles in each timeframe", flat(REFERENCE["strategies"]))
 
-    def test_backtest_documents_uncertain_exits_when_m1_data_has_gaps(self):
-        self.assertIn('close_type: "DATA_GAP"', ENDPOINTS)
-        self.assertIn('open_details.reason: "m1_data_gap"', ENDPOINTS)
-        self.assertIn('summary.data_gap_count', ENDPOINTS)
-        self.assertIn('skip_reason: "data_gap"', ENDPOINTS)
+    def test_backtest_documents_uncertain_exits_when_data_has_gaps(self):
+        model = flat((DOCS / "backtest-model.md").read_text(encoding="utf-8"))
+        self.assertIn("`DATA_GAP`", model)
+        self.assertIn("`summary.data_gap_count`", model)
+        self.assertIn("skip reason `data_gap`", model)
+        self.assertIn("`m1_data_gap`", REFERENCE["backtest-results"])
 
     def test_exact_strategy_capability_is_not_described_as_a_semantic_proof(self):
-        self.assertIn("model's classification, not an independent proof", ENDPOINTS)
-        self.assertIn("deterministic verifier for arbitrary natural-language", ENDPOINTS)
+        strategies = flat(REFERENCE["strategies"])
+        self.assertIn("model's classification, not an independent proof", strategies)
+        self.assertIn("look at the backtest signals before you rely on a strategy", strategies)
 
     def test_education_auth_documents_suspended_accounts_and_dependency_outage(self):
-        education = (ROOT / "docs" / "education.md").read_text(encoding="utf-8")
+        education = (DOCS / "education.md").read_text(encoding="utf-8")
         self.assertIn("account is suspended", education)
-        self.assertIn("503 | Authentication or another required service", education)
+        self.assertIn("| `503` | Authentication or another service", education)
 
     def test_unimplemented_exit_fields_are_absent_from_public_strategy_docs(self):
-        strategy_reference = ENDPOINTS.split("## Strategy", 1)[1].split(
-            "## Backtest", 1
-        )[0]
-        create_section = strategy_reference.split("### Create Strategy", 1)[1].split(
-            "### Get Strategy Detail", 1
-        )[0]
-        advanced_fields = (
+        for field in (
             "exit_type",
             "trail_pct",
             "time_exit_candles",
@@ -259,12 +293,9 @@ class PublicReferenceScopeTests(unittest.TestCase):
             "entry_type",
             "dca_steps",
             "dca_step_pct",
-        )
-        for field in advanced_fields:
-            self.assertNotIn(f"`{field}`", create_section)
-            self.assertNotIn(f'"{field}"', strategy_reference)
-            self.assertNotIn(f"| `{field}` |", strategy_reference)
-        self.assertNotIn("fire-and-forget OCO pair", create_section)
+        ):
+            self.assertNotIn(f"`{field}`", REFERENCE["strategies"])
+            self.assertNotIn(f'"{field}"', REFERENCE["strategies"])
 
     # Machine-readable `reason` / status tokens that clients switch on. These
     # are part of the public API contract (the app and third-party integrators

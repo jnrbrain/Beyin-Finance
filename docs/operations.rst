@@ -1,11 +1,13 @@
-Operation index
-===============
+:description: Every operation on one page, with its path and permission.
+:tocdepth: 1
 
-Find a documented operation by name, HTTP method, or request path.
-Use your browser's Find command for a value such as ``marketplace_publish``.
-Follow each link for the request fields, authentication, and response.
+All operations
+==============
 
-The `JSON catalog <operations.json>`__ contains the same operations and
-reference links.
+Type a word to filter the list, for example ``price``, ``cancel``, or
+``marketplace_publish``. Select a name to see the fields and an example.
+
+The label at the end of a line is the permission that a key needs. Programs can
+read the same list as `operations.json <operations.json>`__.
 
 .. operation-index::

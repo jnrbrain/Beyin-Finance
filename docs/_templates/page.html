@@ -1,0 +1,24 @@
+{% extends "!page.html" %}
+
+{% block extrahead %}
+{{ super() }}
+{%- if page_description %}
+<meta name="description" content="{{ page_description|e }}">
+{%- endif %}
+{%- if markdown_url %}
+<link rel="alternate" type="text/markdown" href="{{ markdown_url|e }}">
+{%- endif %}
+{% endblock %}
+
+{% block content %}
+{%- if markdown_url %}
+<div class="bf-pagebar">
+  <p class="bf-crumbs">{% if page_section %}{{ page_section|e }}{% else %}Documentation{% endif %}</p>
+  <p class="bf-pagetools">
+    <button type="button" class="bf-copy-page" data-markdown="{{ markdown_url|e }}" hidden>Copy page</button>
+    <a href="{{ markdown_url|e }}">View as Markdown</a>
+  </p>
+</div>
+{%- endif %}
+{{ super() }}
+{% endblock %}

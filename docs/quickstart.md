@@ -1,70 +1,114 @@
+---
+description: Make a first request without a key, create a key, and check that it works.
+---
+
 # Quickstart
 
-Make a public market-data request, then verify your Developer API credentials
-with a read-only account request. Both examples use the production API.
+This page takes about five minutes. You read a live price without an account,
+then create a key and read your own account.
 
-## Get a public market quote
+You need a terminal. On Windows, open **PowerShell**. On macOS or Linux, open
+**Terminal**. If words such as *request* or *API key* are new to you, read
+[Key ideas](concepts.md) first.
 
-Copy this request into your terminal. On Windows PowerShell, use `curl.exe`
-if `curl` resolves to a PowerShell alias.
+## Step 1: Read a live price
+
+This request asks for the current Bitcoin price. It needs no key and no account.
+
+:::::{tab-set}
+:sync-group: shell
+
+::::{tab-item} macOS or Linux
+:sync: bash
 
 ```bash
-curl --fail-with-body --silent --show-error --max-time 20 'https://api.beyinfinance.com/tradingdata?request_type=market_quote&symbol=BTCUSDT&market=spot'
+curl 'https://api.beyinfinance.com/tradingdata?request_type=market_quote&symbol=BTCUSDT&market=spot'
 ```
+::::
 
-An HTTP `200` response includes `symbol`, `bid_price`, `ask_price`, and
-`timestamp`. The price fields are decimal strings and `timestamp` is in
-milliseconds since the Unix epoch. The quote changes with the market.
-See [Market Quote](endpoints.md#market-quote) for the full response.
+::::{tab-item} Windows PowerShell
+:sync: powershell
 
-## Create Developer API credentials
+```powershell
+Invoke-RestMethod 'https://api.beyinfinance.com/tradingdata?request_type=market_quote&symbol=BTCUSDT&market=spot'
+```
+::::
+:::::
 
-1. On the [web dashboard](https://beyinfinance.com/dashboard/settings), open
-   **Settings → Developer API Key**. In the mobile app, open
+The answer contains these fields, among others:
+
+| Name | Meaning |
+|------|---------|
+| `bid_price` | The highest price a buyer offers now |
+| `ask_price` | The lowest price a seller accepts now |
+| `timestamp` | The time of the quote, in milliseconds |
+
+If you see these fields, you have made your first request. See
+[Get a market quote](reference/market-data.md#get-a-market-quote) for the full answer.
+
+## Step 2: Create an API key
+
+A key lets your program read or change *your* account, so the API asks for one
+on account requests.
+
+1. Open [Settings on the website](https://beyinfinance.com/dashboard/settings)
+   and go to **Developer API Key**. In the mobile app, open
    **Account → Settings → Developer API**.
-2. Create a credential. Save both values in your server's secret manager.
-   The secret is displayed at creation. Use the values exactly as issued.
-   Start with the default `read` permission and enable any additional
-   [permissions](endpoints.md#authentication) your integration needs.
-3. Provide those values to the process running the example as `BF_API_KEY`
-   and `BF_API_SECRET`.
+2. Create a key. Leave only the `read` permission selected for now. You can
+   create a new key with more [permissions](authentication.md#permissions) later.
+3. Copy the key and the secret to a safe place. **The secret is shown once.**
 
-```{warning}
-Keep the key and secret on a trusted server. Keep them out of frontend bundles,
-mobile apps you distribute, URLs, logs, screenshots, and support messages.
-Keys with `trade` can place or cancel supported orders on a linked exchange
-account. Grant that permission only to an integration you trust with live
-orders. Revoke a credential from account settings if it is exposed.
-```
+:::{warning}
+Treat the secret like a password. Keep it on a server or on your own computer.
+Do not put it in a website, a mobile app, a link, a log, a screenshot, or a
+support message. If someone else sees it, revoke the key in Settings.
+:::
 
-## Verify the credential
+## Step 3: Check the key
 
-Send both headers to read your account's own details. This request spends
-no credits and places no orders.
+Store the two values as environment variables, so they stay out of your code.
+Then ask for your account details. This request costs nothing and changes nothing.
+
+:::::{tab-set}
+:sync-group: shell
+
+::::{tab-item} macOS or Linux
+:sync: bash
 
 ```bash
-curl --fail-with-body --silent --show-error --max-time 20 \
-  'https://api.beyinfinance.com/user?request_type=account_info' \
+export BF_API_KEY='paste-your-key'
+export BF_API_SECRET='paste-your-secret'
+
+curl 'https://api.beyinfinance.com/user?request_type=account_info' \
   -H "X-API-Key: $BF_API_KEY" \
   -H "X-API-Secret: $BF_API_SECRET" \
   -H 'Content-Type: application/json' \
-  --data '{}'
+  -d '{}'
 ```
+::::
 
-In PowerShell, use `curl.exe`, replace `$BF_API_KEY` and `$BF_API_SECRET` with
-`$env:BF_API_KEY` and `$env:BF_API_SECRET`, and put the command on one line
-without the trailing `\` characters.
+::::{tab-item} Windows PowerShell
+:sync: powershell
 
-Look for HTTP `200`, `ok: true`, and `data.plan`. Avoid logging the full
-account response. If the request fails, see
-[Troubleshooting](troubleshooting.md#verify-authentication).
+```powershell
+$env:BF_API_KEY = 'paste-your-key'
+$env:BF_API_SECRET = 'paste-your-secret'
 
-## Choose your next step
+Invoke-RestMethod 'https://api.beyinfinance.com/user?request_type=account_info' `
+  -Method Post -ContentType 'application/json' -Body '{}' `
+  -Headers @{ 'X-API-Key' = $env:BF_API_KEY; 'X-API-Secret' = $env:BF_API_SECRET }
+```
+::::
+:::::
 
-- [Strategy, backtest, and publishing guide](strategy-backtest.md) for credits
-  and asynchronous progress.
-- [Developer API Reference](endpoints.md) for route-specific authentication,
-  input fields, and responses.
-- [Education API Reference](education.md) for guest catalog reads and
-  session-based student and instructor flows. Check commerce availability
-  before integrating checkout.
+The key works when the answer contains `"ok": true` and your `plan`. If you get
+an error, see [Troubleshooting](troubleshooting.md#the-key-does-not-work).
+
+## Where to go next
+
+| You want to | Read |
+|-------------|------|
+| Understand the words used here | [Key ideas](concepts.md) |
+| Create and test a trading strategy | [From idea to live signal](strategy-backtest.md) |
+| Find one operation | [All operations](operations.rst) |
+| Connect an AI agent | [For AI agents](ai-agents.md) |

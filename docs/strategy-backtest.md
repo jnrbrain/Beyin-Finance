@@ -1,21 +1,19 @@
-# Strategy, backtest, and publishing
+---
+description: Create a strategy, test it, publish it, and follow its signals, step by step.
+---
 
-Use this flow to create a private strategy, simulate its results, and, if the
-result qualifies, publish a Marketplace listing. Generation and backtest
-launches spend credits. Newly approved support-program credits are held in a
-separate `program_credits` balance and are used first for these operations while
-unexpired; any remainder is charged to ordinary `beyin_credits`. A failed
-operation refunds each portion to the balance it came from. Marketplace
-subscriptions/renewals and AI chat use ordinary credits only. Legacy shared
-balances are not migrated. Publishing makes a listing visible to others.
+# From idea to live signal
 
-Use the two headers from [Quickstart](quickstart.md#verify-the-credential).
-Paths below are relative to `https://api.beyinfinance.com`.
+This guide follows one example: buy when a 9-period average crosses above a
+21-period average, and test the rule on Bitcoin.
 
-## 1. Generate a strategy
+You need a key with the `read`, `write`, and `credits` permissions. Steps 1 and 2
+spend one credit each. Steps 4 to 6 are optional.
 
-Send [`POST /user?request_type=strategy_generate`](endpoints.md#create-strategy)
-with a unique `Idempotency-Key` header and a strategy body.
+## Step 1: Create the strategy
+
+Describe the entry, the take profit, and the stop loss in your own words. You can
+write in any language.
 
 ```json
 {
@@ -27,29 +25,28 @@ with a unique `Idempotency-Key` header and a strategy body.
 }
 ```
 
-Save the strategy name and idempotency key before sending the request. An
-accepted generation starts in `generating` and reserves 1 credit from the
-eligible balances. If the
-response is interrupted, retry the same request with the same key and body.
-If the inputs change, use a new key for the new operation.
+Send this body to [Create a strategy](reference/strategies.md#create-a-strategy) with
+an `Idempotency-Key` header. Save the name and the idempotency key before you send
+the request.
 
-Read [strategy detail](endpoints.md#get-strategy-detail) with the same
-`strategy_name`. Show the current `phase` while `status` is `generating`. Once
-`phase` is `completed`, continue to the estimate. If generation reaches
-`failed` or `cancelled`, stop polling and keep the entry visible. Show
-`last_error` or `capability_summary` when present. An in-progress generation
-can be [cancelled](endpoints.md#cancel-strategy-generation).
+Creating a strategy takes a while. Read
+[Get a strategy](reference/strategies.md#get-a-strategy) from time to time and
+look at `status`:
 
-To change the name shown in your account, use
-[Edit Strategy](endpoints.md#edit-strategy) with `mode: "rename"` and the new
-`display_name`. Continue sending the original `strategy_name` in strategy
-and backtest requests.
+| `status` | What to do |
+|----------|------------|
+| `generating` | Wait. `phase` shows the current step. |
+| `active` | The strategy is ready. Go to step 2. |
+| `failed` | Read `last_error` or `capability_summary`. The credit comes back. |
+| `cancelled` | You stopped it. The credit comes back. |
 
-## 2. Estimate and launch a backtest
+Read the conditions in the answer before you go on. Check that they say what you
+meant.
 
-Send [Estimate Cost](endpoints.md#estimate-cost) with your strategy and
-instrument. Use `estimated_cost_credits`, `can_afford`, and
-`within_runtime_budget` to decide whether to offer launch.
+## Step 2: Test it on past prices
+
+First ask for the cost with [Estimate the cost](reference/backtests.md#estimate-the-cost).
+This is free.
 
 ```json
 {
@@ -59,113 +56,87 @@ instrument. Use `estimated_cost_credits`, `can_afford`, and
 }
 ```
 
-With these parameters, choose [Full Range Backtest](endpoints.md#full-range-backtest-for-marketplace)
-if the result is intended for Marketplace publishing. For a specific date range,
-use [Run Specified Range Backtest](endpoints.md#run-specified-range-backtest) for
-one instrument or [Launch Portfolio Backtest](endpoints.md#launch-portfolio-backtest)
-for several. Follow the parameters for the selected action. The launch reserves
-1 credit per eligible instrument from unexpired program credits first, then
-ordinary credits. Send a unique `Idempotency-Key` and keep
-it with the request inputs. Save the returned `job_id` before starting
-status polling.
+Go on if `can_afford` and `within_runtime_budget` are both `true`. Then choose how
+to run the test:
 
-## 3. Track and recover a job
+| You want | Operation |
+|----------|-----------|
+| All available history, for example to publish later | [Run on full history](reference/backtests.md#run-on-full-history) |
+| Certain dates, one instrument | [Run on chosen dates](reference/backtests.md#run-on-chosen-dates) |
+| Several instruments that share one balance | [Run a portfolio](reference/backtests.md#run-a-portfolio) |
 
-Send [`POST /backtest?action=status`](endpoints.md#poll-status) with
-`{"job_id":"<job_id>"}`. Use a bounded polling interval and back off when the
-service asks you to wait.
+Send an `Idempotency-Key` here too, and save the `job_id` from the answer.
 
-| Status | What to show and do |
-|--------|---------------------|
-| `queued`, `running`, `scanning`, `merging` | Keep the job visible. Show `progress_pct` and per-instrument progress when available. |
-| `completed` | Stop polling and open [Get Result](endpoints.md#get-result). |
-| `failed`, `cancelled` | Stop polling. Keep the history entry and show the reason or refund information when returned. |
+## Step 3: Wait for the result
 
-If the launch response is lost, retry within 24 hours with the original key
-and inputs. If the key is unavailable, check
-[Backtest History](endpoints.md#backtest-history) before launching again. Use
-[Cancel a Backtest](endpoints.md#cancel-a-backtest) for a job you no longer need.
-On HTTP `409` during cancellation, refresh its status to see whether the result
-is being saved or is already available.
+Send the `job_id` to [Check the status](reference/backtests.md#check-the-status).
+Once every five seconds is enough.
 
-## 4. Publish a verified result
+| `status` | What to do |
+|----------|------------|
+| `queued`, `running`, `scanning`, `merging` | Wait. `progress_pct` shows the progress. |
+| `completed` | Open the result. |
+| `failed`, `cancelled` | Stop. The credits come back. |
 
-1. Wait for a completed full-history result for the same strategy. Open
-   [Get Result](endpoints.md#get-result) with `result_view: "marketplace"`.
-2. Select the instruments and confirm the listing terms. For an original
-   result, omit `backtest_saved_revision` or send `0`. For a saved portfolio,
-   send the exact `saved_revision` from the result and use its selected coins.
-3. Submit [Publish Strategy](endpoints.md#publish-strategy) with the title to
-   display as `public_name`, the result's `job_id` as `backtest_job_id`, and a
-   fresh `Idempotency-Key`. The API checks result and coin eligibility.
-   If the result is stale, reopen it and confirm the selection before resubmitting.
+[Get the result](reference/backtest-results.md#get-the-result) returns the total
+return, the win rate, the maximum drawdown, and every trade.
+[How a backtest works](backtest-model.md) explains how these figures are
+calculated.
 
-Display the returned `public_name` and retain `listing_id` for subsequent
-listing actions. If the response is interrupted, retry within 24 hours with
-the same key and inputs or check
-[My Listings](endpoints.md#my-listings) for the listing.
+If the answer to the launch was lost, send the same request again with the same
+idempotency key within 24 hours. You get the first job, not a second one.
 
-My Listings shows each listed coin's latest scan outcome and the latest time
-a signal was written to a subscriber's feed.
+## Step 4: Publish the strategy
 
-## 5. Subscribe and receive a signal
+You can publish a result when all of these are true:
 
-Switch to a second account with an active license. Open the public
-[listing detail](endpoints.md#listing-detail) and check `listed_coins` and
-`monthly_price_credits` before confirming the subscription. A publisher cannot
-subscribe to their own listing.
+- The test used the full history.
+- The total return is positive.
+- At least one coin has a positive return and at least 30 trades.
 
-Send [Subscribe](endpoints.md#subscribe) for the instruments the subscriber
-wants to follow. A successful subscription activates signal delivery for those
-coins and charges the first prepaid month at the listing price. A price of
-zero means the subscription is free.
+Open the result with `result_view` set to `marketplace`. Then send
+[Publish a listing](reference/marketplace-publishing.md#publish-a-listing) with the
+title, the price, the coins, and the `job_id`. The API checks the result again
+and leaves out the coins that do not qualify.
 
-```json
-{"listing_id": "lst_abc123", "selected_coins": ["BTC"]}
-```
+If you saved a portfolio version of the result, also send its `saved_revision` as
+`backtest_saved_revision`.
 
-Inspect `active_coins`, `credits_charged`, and `bindings_created`, then check
-[My Subscriptions](endpoints.md#my-subscriptions) for the saved subscription.
-When the strategy emits a signal, read [Active Signals](endpoints.md#active-signals)
-under the subscriber's credentials. An empty list is a valid result while the
-strategy is waiting for its entry conditions. Pass `last_evaluated_key` back
-unchanged while `has_more` is true, including after an empty filtered page.
-Use [Signal History](endpoints.md#signal-history) for closed signals.
-Use [Signal Detail](endpoints.md#signal-detail) to open one signal directly
-from a notification's `position_key`, including after the signal closes.
+Save the `listing_id` from the answer. [List my listings](reference/marketplace-publishing.md#list-my-listings)
+shows the latest scan of each coin and the subscriber count.
 
-Use the listing title for display and keep `listing_id`, `subscription_id`,
-and the signal's `position_key` for their respective actions. Delivery follows
-the selected coins and the prepaid period. [Unsubscribe](endpoints.md#unsubscribe)
-turns off renewal while access continues until `expires_at`. If the subscribe
-response is interrupted, check My Subscriptions before retrying.
+## Step 5: Subscribe and read signals
 
-## 6. Review a signal and manage any live order
+You cannot subscribe to your own listing. Use a second account with an active
+plan, demo, or gift.
 
-The signal feed shows entry and exit levels from the strategy. Review the
-account's tracked exchange activity in [Get Order History](endpoints.md#get-order-history).
-A closed signal and a completed exchange order are separate records.
+1. Open the [listing](reference/marketplace.md#get-listing-detail). Check
+   `listed_coins` and `monthly_price_credits`.
+2. Send [Subscribe](reference/marketplace.md#subscribe). It charges the first 30
+   days. A price of `0` is free.
+3. Read [List open signals](reference/signals.md#list-open-signals). An empty list is
+   normal until the rule is met.
 
-- **Market entry in the app.** The signed-in app can preview a Binance Spot
-  long entry and submit it after confirmation. Use the current quote and
-  quantity estimate from [Preview a Manual Signal Entry](endpoints.md#preview-a-manual-signal-entry).
-  [Submit a Manually Approved Signal Entry](endpoints.md#submit-a-manually-approved-signal-entry)
-  places the market buy. Any exit requires separate confirmation. These
-  entry operations require the app session.
-- **OCO exit for an existing Spot holding.** Preview the exit with
-  [Preview Binance OCO Order](endpoints.md#preview-binance-oco-order) and show
-  the returned quantity and TP/SL prices. After explicit confirmation,
-  [Place Binance OCO Order](endpoints.md#place-binance-oco-order) submits the
-  exit. A linked exit uses `order_source: "signal"` and sends the active
-  signal's `position_key` as `signal_position_key`. The signal must use
-  `signal_orders`. For a standalone exit use `order_source: "independent"`.
-  A Developer API key needs `trade` to place or cancel an OCO.
-- **Pending response.** Keep the same order idempotency key and check tracked
-  orders and the linked exchange when the outcome is uncertain. Wait for
-  reconciliation before making a new request for the same order.
+[Unsubscribe](reference/marketplace.md#unsubscribe) stops the renewal. The signals
+continue until `expires_at`.
 
-The website's [API demo](https://beyinfinance.com/developers#api-demo) includes
-guided workflows and editable examples from the public operation index. Compare
-single-asset and portfolio results, follow a fictional listing from publishing
-to subscription, or inspect individual requests such as orders and payments.
-Edits update the request preview in your browser. Responses use sample data.
+## Step 6: Act on a signal
+
+A signal is information. It does not place an order, and a closed signal does not
+mean that an order was filled. The [order history](reference/orders.md#list-my-orders)
+shows what happened on the exchange.
+
+**Buying from a signal** works only in the app. The app shows a preview, and you
+confirm the purchase there.
+
+**Selling a coin you hold** works through the API with an OCO order, which holds
+a take profit and a stop loss together. The key needs the `trade` permission:
+
+1. Send [Preview an OCO order](reference/orders.md#preview-an-oco-order). It
+   returns the quantity and prices that Binance accepts.
+2. Show these values to the person and ask for a clear yes.
+3. Send [Place an OCO order](reference/orders.md#place-an-oco-order) with the
+   same values and an idempotency key.
+
+If the outcome is unclear, do not send a new order. Follow
+[An order has an unclear status](troubleshooting.md#an-order-has-an-unclear-status).
